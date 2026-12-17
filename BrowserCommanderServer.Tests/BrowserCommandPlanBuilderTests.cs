@@ -42,6 +42,20 @@ public sealed class BrowserCommandPlanBuilderTests
     }
 
     [Fact]
+    public void DialogPlans_UseDebuggerAndRequireExplicitDecision()
+    {
+        var read = Assert.Single(BrowserCommandPlanBuilder.PageGetDialog().Steps);
+        Assert.Equal(BrowserExecutionStepKinds.Debugger, read.Kind);
+        Assert.Equal(BrowserExecutionOperations.GetDialog, read.Operation);
+        var handle = Assert.Single(BrowserCommandPlanBuilder.PageHandleDialog("dialog-1", false, null).Steps);
+        Assert.Equal(BrowserExecutionStepKinds.Debugger, handle.Kind);
+        Assert.Equal(BrowserExecutionOperations.HandleDialog, handle.Operation);
+        Assert.Equal("dialog-1", handle.DialogId);
+        Assert.Equal(false, handle.Accept);
+        Assert.Null(handle.PromptText);
+    }
+
+    [Fact]
     public void PageWaitForUrl_CreatesTabPlanWithUrlAndMatchMode()
     {
         var plan = BrowserCommandPlanBuilder.PageWaitForUrl("https://example.test/path", "contains");

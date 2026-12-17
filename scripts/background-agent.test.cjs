@@ -299,3 +299,34 @@ test('native confirm interrupts evaluation; only its exact ID can be handled, th
   await h.message('revokeTab', 1);
   assert.equal((await h.execute(command('getDialog'))).errorCode, 'tab_not_authorized');
 });
+
+test('prompt input is explicit and user-driven closing clears the tracked dialog', async () => {
+  const calls = [];
+  const h = createHarness({ count: 1, debuggerCommand: async (target, method, params, listeners) => {
+    if (method === 'Page.handleJavaScriptDialog') {
+      calls.push(params);
+      listeners.debugEvent(target, 'Page.javascriptDialogClosed', { result: true });
+    }
+    return {};
+  } });
+  assert.equal((await h.message('authorizeTab', 1)).ok, true);
+  const command = (operation, extra = {}) => ({
+    commandId: crypto.randomUUID(), tabId: 1, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation, ...extra }] }
+  });
+  assert.equal((await h.execute(command('getDialog'))).exists, false);
+  h.listeners.debugEvent({tabId: 1}, 'Page.javascriptDialogOpening', {
+    type: 'prompt', message: 'Name?', defaultPrompt: 'default'
+  });
+  const read = await h.execute(command('getDialog'));
+  assert.equal(read.dialog.defaultPrompt, 'default');
+  const dialogId = read.dialog.dialogId;
+  assert.equal((await h.execute(command('handleDialog', {dialogId, accept: false, promptText: 'x'}))).errorCode, 'validation_failed');
+  assert.equal((await h.execute(command('handleDialog', {dialogId, accept: true, promptText: ''}))).success, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].promptText, '');
+  h.listeners.debugEvent({tabId: 1}, 'Page.javascriptDialogOpening', {type: 'alert', message: 'Notice'});
+  assert.equal((await h.execute(command('getDialog'))).dialog.type, 'alert');
+  h.listeners.debugEvent({tabId: 1}, 'Page.javascriptDialogClosed', {result: true});
+  assert.equal((await h.execute(command('getDialog'))).exists, false);
+});

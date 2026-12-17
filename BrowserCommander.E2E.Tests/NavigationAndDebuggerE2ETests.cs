@@ -184,6 +184,108 @@ public sealed class NavigationAndDebuggerE2ETests : BrowserCommanderE2ETestBase
         });
     }
 
+    [E2EFact]
+    public Task NativeConfirm_CanBeReadDismissedAndAcceptedWithoutRepeatingClick()
+    {
+        return ExecuteAsync(nameof(NativeConfirm_CanBeReadDismissedAndAcceptedWithoutRepeatingClick), async session =>
+        {
+            var page = await session.OpenPageAsync("/index.html");
+            // Suppress Playwright's default automatic dialog dismissal; the extension owns handling.
+            page.Dialog += (_, _) => { };
+            var authorize = await session.Extension.AuthorizeTabAsync(page);
+            Assert.True(authorize.Ok, authorize.Error);
+            var pageId = (await session.WaitForSingleAuthorizedPageAsync()).PageId;
+
+            var setup = await session.Mcp.EvaluateAsync(new Dictionary<string, object?>
+            {
+                ["pageId"] = pageId,
+                ["expression"] = """
+                    window.dialogClicks = 0;
+                    window.dialogAccepted = 0;
+                    const button = document.createElement('button');
+                    button.id = 'native-confirm-test';
+                    button.textContent = 'Delete';
+                    button.onclick = () => {
+                        window.dialogClicks++;
+                        if (confirm('Delete this item?')) window.dialogAccepted++;
+                    };
+                    document.body.append(button);
+                    true
+                    """
+            });
+            Assert.True(setup.Success, setup.Error);
+
+            async Task<string> OpenDialogAsync()
+            {
+                var click = await session.Mcp.CallBrowserResultAsync("locator_click", new Dictionary<string, object?>
+                {
+                    ["pageId"] = pageId,
+                    ["selector"] = "#native-confirm-test",
+                    ["timeoutMs"] = 10000
+                });
+                Assert.False(click.Success);
+                Assert.Equal("dialog_opened", click.ErrorCode);
+                Assert.NotNull(click.Dialog);
+                Assert.Equal("confirm", click.Dialog.Type);
+                Assert.Equal("Delete this item?", click.Dialog.Message);
+                var read = await session.Mcp.CallBrowserResultAsync("page_get_dialog", new Dictionary<string, object?> { ["pageId"] = pageId });
+                Assert.True(read.Success, read.Error);
+                Assert.True(read.Exists == true);
+                Assert.Equal(click.Dialog.DialogId, read.Dialog?.DialogId);
+                return click.Dialog.DialogId;
+            }
+
+            async Task HandleAsync(string id, bool accept)
+            {
+                var handled = await session.Mcp.CallBrowserResultAsync("page_handle_dialog", new Dictionary<string, object?>
+                {
+                    ["pageId"] = pageId, ["dialogId"] = id, ["accept"] = accept
+                });
+                Assert.True(handled.Success, handled.Error);
+                var read = await session.Mcp.CallBrowserResultAsync("page_get_dialog", new Dictionary<string, object?> { ["pageId"] = pageId });
+                Assert.True(read.Success, read.Error);
+                Assert.True(read.Exists == false);
+                Assert.Null(read.Dialog);
+            }
+
+            async Task AssertCountsAsync(int clicks, int accepted)
+            {
+                for (var attempt = 0; attempt < 50; attempt++)
+                {
+                    var result = await session.Mcp.EvaluateAsync(new Dictionary<string, object?>
+                    {
+                        ["pageId"] = pageId,
+                        ["expression"] = "({ clicks: window.dialogClicks, accepted: window.dialogAccepted })"
+                    });
+                    if (result.ErrorCode == "operation_pending")
+                    {
+                        await Task.Delay(100);
+                        continue;
+                    }
+                    Assert.True(result.Success, result.Error);
+                    using var json = JsonDocument.Parse(result.ValueJson!);
+                    Assert.Equal(clicks, json.RootElement.GetProperty("clicks").GetInt32());
+                    Assert.Equal(accepted, json.RootElement.GetProperty("accepted").GetInt32());
+                    return;
+                }
+                throw new TimeoutException("The interrupted click did not settle.");
+            }
+
+            var first = await OpenDialogAsync();
+            await HandleAsync(first, false);
+            await AssertCountsAsync(1, 0);
+            var second = await OpenDialogAsync();
+            Assert.NotEqual(first, second);
+            var stale = await session.Mcp.CallBrowserResultAsync("page_handle_dialog", new Dictionary<string, object?>
+            {
+                ["pageId"] = pageId, ["dialogId"] = first, ["accept"] = true
+            });
+            Assert.Equal("dialog_changed", stale.ErrorCode);
+            await HandleAsync(second, true);
+            await AssertCountsAsync(2, 1);
+        });
+    }
+
     private static async Task<ViewportSize> ReadViewportAsync(BrowserCommanderE2ESession session, string pageId)
     {
         var result = await session.Mcp.EvaluateAsync(
