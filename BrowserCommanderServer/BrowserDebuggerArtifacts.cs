@@ -1,3 +1,5 @@
+using BrowserCommander.Contracts;
+
 namespace BrowserCommanderServer;
 
 public sealed class BrowserConsoleMessageEntry
@@ -79,4 +81,6 @@ public sealed class BrowserEvaluateValue
     public string? Error { get; set; }
 
     public string? ValueJson { get; set; }
+
+    public BrowserJavaScriptDialog? Dialog { get; set; }
 }

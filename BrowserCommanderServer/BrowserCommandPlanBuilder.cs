@@ -33,6 +33,19 @@ public static class BrowserCommandPlanBuilder
             BrowserExecutionOperations.Evaluate,
             step => step.Script = expression);
 
+    public static BrowserExecutionPlan PageGetDialog() =>
+        DebuggerPlan(BrowserExecutionOperations.GetDialog);
+
+    public static BrowserExecutionPlan PageHandleDialog(string dialogId, bool accept, string? promptText) =>
+        DebuggerPlan(
+            BrowserExecutionOperations.HandleDialog,
+            step =>
+            {
+                step.DialogId = dialogId;
+                step.Accept = accept;
+                step.PromptText = promptText;
+            });
+
     public static BrowserExecutionPlan PageScreenshot(string? format) =>
         DebuggerPlan(
             BrowserExecutionOperations.CaptureScreenshot,

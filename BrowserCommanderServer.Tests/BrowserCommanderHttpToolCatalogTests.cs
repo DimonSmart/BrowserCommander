@@ -33,10 +33,14 @@ public sealed class BrowserCommanderHttpToolCatalogTests
         var pageUrl = GetTool(catalog, "page_url");
         var locatorFill = GetTool(catalog, "locator_fill");
 
-        Assert.Equal(31, catalog.Tools.Count);
+        Assert.Equal(33, catalog.Tools.Count);
         Assert.True(GetTool(catalog, "browser_connection_status").ProtocolTool.Annotations?.ReadOnlyHint is true);
         Assert.True(pageUrl.ProtocolTool.Annotations?.ReadOnlyHint is true);
         Assert.True(locatorFill.ProtocolTool.Annotations?.ReadOnlyHint is false);
+        Assert.True(GetTool(catalog, "page_get_dialog").ProtocolTool.Annotations?.ReadOnlyHint is true);
+        var handle = GetTool(catalog, "page_handle_dialog").ProtocolTool;
+        Assert.True(handle.Annotations?.ReadOnlyHint is false);
+        Assert.True(handle.Annotations?.DestructiveHint is true);
     }
 
     [Fact]
