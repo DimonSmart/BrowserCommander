@@ -220,7 +220,7 @@ async function connectCore() {
     if (generation !== state.connectionGeneration) return;
     const socket = new WebSocket(createWebSocketUrl(serverAddress, payload.connectionToken));
     const connection = { socket, generation, buffer: '', pending: new Map(), invocationId: 0,
-      registered: false, acknowledgedRevision: -1, acknowledgedSnapshot: null, closed: false };
+      registered: false, acknowledgedRevision: -1, acknowledgedSnapshot: null, closed: false, lastFrameAt: Date.now() };
     state.currentConnection = connection;
     await new Promise((resolve, reject) => {
       let handshaken = false;
@@ -231,6 +231,7 @@ async function connectCore() {
       });
       socket.addEventListener('message', event => {
         if (!valid()) return;
+        connection.lastFrameAt = Date.now();
         try {
           for (const message of parseHubMessages(event.data, connection)) {
             if (!handshaken) {
@@ -316,7 +317,7 @@ async function registerAgent(connection, snapshot, revision) {
     stateRevision: revision,
     defaultCommandTimeoutMs: await getConfiguredCommandTimeout(),
     capabilities: {
-      supportsPlanExecution: true, supportsContentScriptSteps: true,
+      supportsPlanExecution: true, supportsCommandReceipts: true, supportsContentScriptSteps: true,
       supportsDebuggerSteps: true, supportsTabSteps: true
     },
     tabs: snapshot
@@ -398,21 +399,46 @@ async function publishTabs() {
 
 async function handleHubMessageSafe(message, connection) {
   try {
-    if (connection !== state.currentConnection || !connection.registered) return;
+    if (connection !== state.currentConnection || connection.closed) return;
     if (message.target === 'ExecuteCommand' && message.arguments?.[0]) {
-      await executeCommandAndReportResult(message.arguments[0], connection);
+      const command = message.arguments[0];
+      // The server may dispatch immediately after processing RegisterAgent, before
+      // its acknowledgement reaches this worker. The server receipt and local grant
+      // checks, not the local acknowledgement flag, authorize execution.
+      if (command.agentId !== state.agentId) return;
+      await executeCommandAndReportResult(command, connection);
     }
     // RefreshAuthorizations is an obsolete server-to-browser message, intentionally ignored.
   } catch (error) { recordError(error); }
 }
 
 async function executeCommandAndReportResult(command, connection) {
-  let result;
-  try { result = await executeCommand(command); }
-  catch (error) { result = createUnexpectedCommandFailureResult(command, error); }
   try {
-    if (state.currentConnection === connection) await sendCommandCompletion(result, command, connection);
-  } catch (error) { recordError(error); }
+    if (command.requiresReceipt) {
+      const accepted = await sendInvocation('AcceptCommand', [command.commandId], connection);
+      if (accepted !== true || connection !== state.currentConnection || connection.closed) return;
+    }
+    console.debug('BrowserCommander: starting', formatCommandLogContext(command));
+    let result;
+    try { result = await executeCommand(command); }
+    catch (error) { result = createUnexpectedCommandFailureResult(command, error); }
+    console.debug('BrowserCommander: finished', formatCommandLogContext(command), result.errorCode);
+    if (state.currentConnection !== connection || connection.closed) return;
+    if (command.requiresReceipt) {
+      connection.socket.send(JSON.stringify({
+        type: 1, target: 'ReportCommandFinished', arguments: [command.commandId]
+      }) + RECORD_SEPARATOR);
+    }
+    await sendCommandCompletion(result, command, connection);
+  } catch (error) {
+    recordError(error);
+    // A failed receipt/completion transport is not healthy. Reconnect without
+    // replaying either the command or its result into a different generation.
+    if (state.currentConnection === connection) {
+      connection.socket.close();
+      closeConnection(connection);
+    }
+  }
 }
 
 async function executeCommand(command) {
@@ -2655,9 +2681,17 @@ function normalizeAction(action) {
 function startKeepAlive(connection) {
   stopKeepAlive();
   state.keepAliveTimer = setInterval(() => {
-    if (state.currentConnection === connection && connection.socket.readyState === WebSocket.OPEN)
+    if (state.currentConnection !== connection || connection.socket.readyState !== WebSocket.OPEN) return;
+    try {
+      if (Date.now() - connection.lastFrameAt > 45000)
+        throw createError('agent_disconnected', 'No SignalR frames received for 45 seconds.');
       connection.socket.send(JSON.stringify({ type: 6 }) + RECORD_SEPARATOR);
-  }, 25000);
+    } catch (error) {
+      recordError(error);
+      connection.socket.close();
+      closeConnection(connection);
+    }
+  }, 15000);
 }
 function stopKeepAlive() {
   if (state.keepAliveTimer) clearInterval(state.keepAliveTimer);

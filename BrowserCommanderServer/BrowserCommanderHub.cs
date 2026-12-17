@@ -48,6 +48,16 @@ public class BrowserCommanderHub : Hub
         return Task.FromResult(_browserAutomationService.UpdateTabs(Context.ConnectionId, update));
     }
 
+    public bool AcceptCommand(string commandId)
+    {
+        return _browserAutomationService.AcceptCommand(Context.ConnectionId, commandId);
+    }
+
+    public void ReportCommandFinished(string commandId)
+    {
+        _browserAutomationService.ReportCommandFinished(Context.ConnectionId, commandId);
+    }
+
     public Task CompleteCommand(BrowserAutomationResult result)
     {
         _browserAutomationService.CompleteCommand(Context.ConnectionId, result);

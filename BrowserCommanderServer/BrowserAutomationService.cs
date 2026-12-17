@@ -7,6 +7,7 @@ namespace BrowserCommanderServer;
 
 public sealed class BrowserAutomationService : IBrowserAutomationService
 {
+    private static readonly TimeSpan CommandReceiptTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan CompletedCommandRetention = TimeSpan.FromMinutes(2);
     private readonly ConcurrentDictionary<string, BrowserAgentSession> _agentsById = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _agentIdsByConnection = new(StringComparer.Ordinal);
@@ -55,6 +56,9 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
                     registration.AgentId, connectionId, existing.ConnectionId);
             }
 
+            if (existing is not null && existing.ConnectionId == connectionId)
+                FailPendingCommands(connectionId, "session_replaced");
+
             session = BrowserAgentSession.FromRegistration(
                 registration.AgentId, connectionId, registration, DateTimeOffset.UtcNow);
             session.Tabs = tabs;
@@ -101,6 +105,46 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
             return Acknowledge(session.StateRevision);
         }
     }
+
+    public bool AcceptCommand(string connectionId, string commandId)
+    {
+        lock (_sessionGate)
+        {
+            if (!_pendingCommands.TryGetValue(commandId, out var pending)
+                || !IsCurrentPending(connectionId, pending)
+                || !pending.Command.RequiresReceipt
+                || pending.CallerCancellation.IsCancellationRequested
+                || Stopwatch.GetElapsedTime(pending.CreatedTimestamp) >= pending.ReceiptBudget)
+                return false;
+
+            if (!pending.Receipt.TrySetResult(true))
+                return false; // Never authorize the same command twice.
+
+            _logger.LogInformation("Agent accepted command {CommandId} on connection {ConnectionId}, generation {Generation}.",
+                commandId, connectionId, pending.Generation);
+            return true;
+        }
+    }
+
+    public void ReportCommandFinished(string connectionId, string commandId)
+    {
+        lock (_sessionGate)
+        {
+            if (_pendingCommands.TryGetValue(commandId, out var pending)
+                && IsCurrentPending(connectionId, pending) && pending.Receipt.Task.IsCompletedSuccessfully)
+            {
+                pending.ExecutionFinished = true;
+                _logger.LogInformation("Agent finished command {CommandId}; awaiting result payload.", commandId);
+            }
+        }
+    }
+
+    private bool IsCurrentPending(string connectionId, PendingCommand pending) =>
+        !pending.Completion.Task.IsCompleted
+        && pending.ConnectionId == connectionId
+        && TryGetCurrentSession(connectionId, pending.Command.AgentId, out var current)
+        && pending.Generation == current.ConnectionGeneration
+        && current.Tabs.Any(tab => tab.TabId == pending.Command.TabId);
 
     public void CompleteCommand(string connectionId, BrowserAutomationResult result)
     {
@@ -285,7 +329,8 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
             command.CommandId = Guid.NewGuid().ToString("N");
         }
 
-        pendingCommand = new PendingCommand(agent.ConnectionId, agent.ConnectionGeneration, command);
+        command.RequiresReceipt = agent.Capabilities.SupportsCommandReceipts;
+        pendingCommand = new PendingCommand(agent.ConnectionId, agent.ConnectionGeneration, command, cancellationToken);
         if (!_pendingCommands.TryAdd(command.CommandId, pendingCommand))
         {
             return CreateFailureResult(
@@ -301,6 +346,7 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
             DateTimeOffset.UtcNow,
             BrowserCommandErrorCodes.ExecutionFailed);
 
+        var dispatchCompleted = false;
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -315,8 +361,22 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
                 agent.ConnectionId,
                 command.TimeoutMs);
 
-            await _hubContext.Clients.Client(agent.ConnectionId)
-                .SendAsync(BrowserCommanderHubMethods.ExecuteCommand, command, cancellationToken);
+            using var deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
+            if (command.RequiresReceipt)
+                deliveryCts.CancelAfter(pendingCommand.ReceiptBudget);
+
+            var send = _hubContext.Clients.Client(agent.ConnectionId)
+                .SendAsync(BrowserCommanderHubMethods.ExecuteCommand, command, deliveryCts.Token);
+            await send.WaitAsync(deliveryCts.Token);
+            dispatchCompleted = true;
+
+            if (command.RequiresReceipt)
+            {
+                var first = await Task.WhenAny(pendingCommand.Receipt.Task, pendingCommand.Completion.Task)
+                    .WaitAsync(deliveryCts.Token);
+                if (first == pendingCommand.Receipt.Task)
+                    await pendingCommand.Receipt.Task;
+            }
 
             _logger.LogInformation(
                 "Command {CommandId} was sent to agent {AgentId}; waiting for completion.",
@@ -337,20 +397,22 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            completionRecord = CompletedCommandRecord.Create(
-                DateTimeOffset.UtcNow,
-                BrowserCommandErrorCodes.Timeout);
+            var received = pendingCommand.Receipt.Task.IsCompletedSuccessfully;
+            var deliveryFailed = !dispatchCompleted || (command.RequiresReceipt && !received);
+            var code = deliveryFailed ? BrowserCommandErrorCodes.CommandDeliveryTimeout : BrowserCommandErrorCodes.Timeout;
+            var stage = !dispatchCompleted ? "dispatch"
+                : command.RequiresReceipt && !received ? "agent receipt"
+                : pendingCommand.ExecutionFinished ? "result return"
+                : received ? "execution or result return" : "execution or result return (legacy agent)";
+            completionRecord = CompletedCommandRecord.Create(DateTimeOffset.UtcNow, code);
 
             _logger.LogWarning(
-                "Command {CommandId} timed out after {ElapsedMs} ms while waiting for browser agent {AgentId}.",
-                command.CommandId,
-                stopwatch.ElapsedMilliseconds,
-                command.AgentId);
+                "Command {CommandId} timed out at {Stage} after {ElapsedMs} ms on agent {AgentId}, connection {ConnectionId}.",
+                command.CommandId, stage, stopwatch.ElapsedMilliseconds, command.AgentId, agent.ConnectionId);
 
-            return CreateFailureResult(
-                command,
-                BrowserCommandErrorCodes.Timeout,
-                $"Timed out after {command.TimeoutMs} ms.");
+            return CreateFailureResult(command, code,
+                $"Command {command.CommandId} timed out at {stage} after {stopwatch.ElapsedMilliseconds} ms. "
+                + "Execution outcome is unknown; do not automatically repeat a modifying command.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -436,6 +498,7 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         return new BrowserAgentCapabilities
         {
             SupportsPlanExecution = capabilities?.SupportsPlanExecution ?? false,
+            SupportsCommandReceipts = capabilities?.SupportsCommandReceipts ?? false,
             SupportsContentScriptSteps = capabilities?.SupportsContentScriptSteps ?? false,
             SupportsDebuggerSteps = capabilities?.SupportsDebuggerSteps ?? false,
             SupportsTabSteps = capabilities?.SupportsTabSteps ?? false
@@ -532,10 +595,11 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
 
     private sealed class PendingCommand
     {
-        public PendingCommand(string connectionId, long generation, BrowserAutomationCommand command)
+        public PendingCommand(string connectionId, long generation, BrowserAutomationCommand command, CancellationToken callerCancellation)
         {
             ConnectionId = connectionId;
             Generation = generation;
+            CallerCancellation = callerCancellation;
             Command = new BrowserAutomationCommand
             {
                 CommandId = command.CommandId,
@@ -561,6 +625,7 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
                 Format = command.Format,
                 Limit = command.Limit,
                 ClearBuffer = command.ClearBuffer,
+                RequiresReceipt = command.RequiresReceipt,
                 TimeoutMs = command.TimeoutMs
             };
         }
@@ -570,6 +635,12 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         public long Generation { get; }
 
         public BrowserAutomationCommand Command { get; }
+
+        public CancellationToken CallerCancellation { get; }
+        public long CreatedTimestamp { get; } = Stopwatch.GetTimestamp();
+        public TimeSpan ReceiptBudget => TimeSpan.FromMilliseconds(Math.Min(Command.TimeoutMs, CommandReceiptTimeout.TotalMilliseconds));
+        public TaskCompletionSource<bool> Receipt { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public volatile bool ExecutionFinished;
 
         public TaskCompletionSource<BrowserAutomationResult> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -273,6 +273,10 @@ public sealed class BrowserAutomationMcpToolsTests
             return new BrowserSyncAcknowledgement();
         }
 
+        public bool AcceptCommand(string connectionId, string commandId) => true;
+
+        public void ReportCommandFinished(string connectionId, string commandId) { }
+
         public void CompleteCommand(string connectionId, BrowserAutomationResult result)
         {
         }

@@ -8,6 +8,10 @@ public interface IBrowserAutomationService
 
     BrowserSyncAcknowledgement UpdateTabs(string connectionId, BrowserAgentTabsUpdate update);
 
+    bool AcceptCommand(string connectionId, string commandId);
+
+    void ReportCommandFinished(string connectionId, string commandId);
+
     void CompleteCommand(string connectionId, BrowserAutomationResult result);
 
     void RemoveConnection(string connectionId);

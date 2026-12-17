@@ -96,6 +96,8 @@ public sealed class BrowserAgentCapabilities
 {
     public bool SupportsPlanExecution { get; set; }
 
+    public bool SupportsCommandReceipts { get; set; }
+
     public bool SupportsContentScriptSteps { get; set; }
 
     public bool SupportsDebuggerSteps { get; set; }

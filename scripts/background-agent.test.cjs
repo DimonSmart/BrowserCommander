@@ -17,7 +17,7 @@ async function waitFor(check, timeout = 3000) {
   assert.fail('Timed out waiting for background agent condition.');
 }
 
-function createHarness({ count = 3, online = false, sessionStorage = {} } = {}) {
+function createHarness({ count = 3, online = false, sessionStorage = {}, beforeRegistrationAck, acceptCommand = true } = {}) {
   const tabs = Array.from({ length: count }, (_, i) => ({
     id: i + 1, windowId: 1, active: i === 0,
     title: 'Tab ' + (i + 1), url: 'https://example.com/' + (i + 1)
@@ -64,11 +64,16 @@ function createHarness({ count = 3, online = false, sessionStorage = {} } = {}) 
       invocations.push(request);
       if (request.invocationId) {
         const revision = request.arguments?.[0]?.stateRevision ?? 0;
-        queueMicrotask(() => emit(this, {
-          type: 3, invocationId: request.invocationId,
-          result: request.target === 'CompleteCommand'
-            ? null : { accepted: true, stateRevision: revision, serverInstanceId: 'server-1' }
-        }));
+        queueMicrotask(() => {
+          if (request.target === 'RegisterAgent' && beforeRegistrationAck)
+            beforeRegistrationAck(request, command => emit(this, { type: 1, target: 'ExecuteCommand', arguments: [command] }));
+          emit(this, {
+            type: 3, invocationId: request.invocationId,
+            result: request.target === 'CompleteCommand' ? null
+              : request.target === 'AcceptCommand' ? acceptCommand
+              : { accepted: true, stateRevision: revision, serverInstanceId: 'server-1' }
+          });
+        });
       }
     }
     close() {
@@ -217,4 +222,38 @@ test('late close and message from an obsolete socket cannot reset a new connecti
   const status = await h.status();
   assert.equal(status.connected, true);
   assert.equal(status.syncStatus, 'Synced');
+});
+
+test('command dispatched before registration ACK is acknowledged and executed', async () => {
+  const offline = createHarness({ count: 1 });
+  await waitFor(async () => Boolean(offline.saved[sessionKey]));
+  await offline.message('authorizeTab', 1);
+  const h = createHarness({ online: true, count: 1, sessionStorage: offline.saved,
+    beforeRegistrationAck: (request, dispatch) => dispatch({
+      commandId: 'early', agentId: request.arguments[0].agentId, tabId: 1,
+      action: 'pageTitle', requiresReceipt: true
+    })
+  });
+  await waitFor(() => h.invocations.some(i => i.target === 'CompleteCommand'));
+  const result = h.invocations.find(i => i.target === 'CompleteCommand').arguments[0];
+  assert.equal(result.commandId, 'early');
+  assert.equal(result.success, true);
+  assert.equal(result.title, 'Tab 1');
+  assert.equal(h.invocations.filter(i => i.target === 'AcceptCommand').length, 1);
+  assert.equal(h.invocations.filter(i => i.target === 'ReportCommandFinished').length, 1);
+});
+
+test('server rejecting receipt prevents execution and completion', async () => {
+  const offline = createHarness({ count: 1 });
+  await waitFor(async () => Boolean(offline.saved[sessionKey]));
+  await offline.message('authorizeTab', 1);
+  const h = createHarness({ online: true, count: 1, sessionStorage: offline.saved, acceptCommand: false,
+    beforeRegistrationAck: (request, dispatch) => dispatch({
+      commandId: 'expired', agentId: request.arguments[0].agentId, tabId: 1,
+      action: 'pageTitle', requiresReceipt: true
+    })
+  });
+  await waitFor(() => h.invocations.some(i => i.target === 'AcceptCommand'));
+  await waitFor(async () => (await h.status()).syncStatus === 'Synced');
+  assert.equal(h.invocations.some(i => i.target === 'CompleteCommand' || i.target === 'ReportCommandFinished'), false);
 });
