@@ -26,6 +26,8 @@ public static class BrowserExecutionOperations
     public const string CheckVisible = "checkVisible";
     public const string WaitForLocator = "waitForLocator";
     public const string Evaluate = "evaluate";
+    public const string GetDialog = "getDialog";
+    public const string HandleDialog = "handleDialog";
     public const string PressKey = "pressKey";
     public const string CaptureScreenshot = "captureScreenshot";
     public const string ReadConsoleMessages = "readConsoleMessages";
@@ -72,6 +74,12 @@ public sealed class BrowserExecutionStep
     public string? WaitState { get; set; }
 
     public string? Script { get; set; }
+
+    public string? DialogId { get; set; }
+
+    public bool? Accept { get; set; }
+
+    public string? PromptText { get; set; }
 
     public string? Query { get; set; }
 

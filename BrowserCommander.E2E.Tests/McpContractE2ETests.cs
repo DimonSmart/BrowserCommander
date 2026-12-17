@@ -18,7 +18,7 @@ public sealed class McpContractE2ETests : BrowserCommanderE2ETestBase
             var tools = await session.Mcp.ListToolsAsync();
             var toolNames = tools.Select(tool => tool.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
-            Assert.Equal(31, toolNames.Length);
+            Assert.Equal(33, toolNames.Length);
             Assert.Equal(
                 [
                     "browser_connection_status",
@@ -41,9 +41,11 @@ public sealed class McpContractE2ETests : BrowserCommanderE2ETestBase
                     "page_content",
                     "page_evaluate",
                     "page_find_locators",
+                    "page_get_dialog",
                     "page_go_back",
                     "page_go_forward",
                     "page_goto",
+                    "page_handle_dialog",
                     "page_network_requests",
                     "page_reload",
                     "page_screenshot",

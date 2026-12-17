@@ -191,6 +191,44 @@ public static class BrowserAutomationMcpTools
     }
 
     [McpServerTool(
+        Name = "page_get_dialog",
+        Title = "Get JavaScript Dialog",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Reads the active native JavaScript alert, confirm, prompt or beforeunload dialog on an authorized page. Success with exists=false means no dialog is tracked. Does not dismiss it.")]
+    public static Task<BrowserAutomationResult> PageGetDialog(
+        [Description("Page identifier returned by browser_list_pages.")] string pageId,
+        [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
+        IServiceProvider services = null!,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.PageGetDialog(), timeoutMs, cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "page_handle_dialog",
+        Title = "Handle JavaScript Dialog",
+        ReadOnly = false,
+        Destructive = true,
+        Idempotent = false,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Explicitly accepts or dismisses the identified native JavaScript dialog. Read page_get_dialog or a dialog_opened result first. Acceptance may trigger destructive actions. Never retry the command that opened the dialog blindly.")]
+    public static Task<BrowserAutomationResult> PageHandleDialog(
+        [Description("Page identifier returned by browser_list_pages.")] string pageId,
+        [Description("Exact dialog.dialogId returned by the browser.")] string dialogId,
+        [Description("True to accept, false to dismiss.")] bool accept,
+        [Description("Optional input for an accepted prompt dialog only.")] string? promptText = null,
+        [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
+        IServiceProvider services = null!,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.PageHandleDialog(dialogId, accept, promptText), timeoutMs, cancellationToken);
+    }
+
+    [McpServerTool(
         Name = "page_screenshot",
         Title = "Capture Page Screenshot",
         ReadOnly = true,
@@ -1205,6 +1243,7 @@ public static class BrowserAutomationMcpTools
             Success = result.Success,
             ErrorCode = result.ErrorCode,
             Error = result.Error,
+            Dialog = result.Dialog,
             ValueJson = result.Success ? result.ValueJson : null
         };
     }

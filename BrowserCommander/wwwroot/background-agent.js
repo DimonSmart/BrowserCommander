@@ -14,6 +14,9 @@ const ACTION_AUTHORIZED_BADGE_BACKGROUND_COLOR = '#2563EB';
 const RECONNECT_ALARM = 'browserCommander.reconnect';
 const STORAGE_RETRY_ALARM = 'browserCommander.storageRetry';
 const debuggerSessions = new Map();
+const debuggerInitializations = new Map();
+const dialogWaiters = new Map();
+const interruptedSteps = new Map();
 
 const state = {
   agentId: null,
@@ -530,6 +533,7 @@ function createBaseResult(command, normalizedAction) {
     readyState: null,
     valueJson: null,
     screenshotBase64: null,
+    dialog: null,
     errorCode: null,
     error: null
   };
@@ -881,7 +885,7 @@ async function executePlanCommand(command, baseResult) {
         error: 'The tab was closed or replaced during execution.'
       });
     }
-    const stepResult = await executePlanStep(command, step);
+    const stepResult = await executePlanStepWithDialog(command, step);
     aggregateResult = mergeAutomationResults(aggregateResult, stepResult);
 
     if (!stepResult.success) {
@@ -890,6 +894,65 @@ async function executePlanCommand(command, baseResult) {
   }
 
   return aggregateResult;
+}
+
+function dialogOpenedResult(command, dialog) {
+  return {
+    ...createBaseResult(command, 'executePlan'),
+    dialog,
+    errorCode: 'dialog_opened',
+    error: 'A native JavaScript dialog is open. Inspect and handle it with page_get_dialog/page_handle_dialog. Do not retry the initiating operation.'
+  };
+}
+
+async function executePlanStepWithDialog(command, step) {
+  const tabId = command.tabId;
+  const operation = String(step?.operation ?? '').trim();
+  if (step?.kind === 'debugger' && (operation === 'getDialog' || operation === 'handleDialog')) {
+    return executePlanStep(command, step);
+  }
+
+  // Wait for eager debugger initialization before a renderer operation can open a dialog.
+  // Preserve ordinary automation if debugger attachment is unavailable.
+  const initializing = debuggerInitializations.get(tabId);
+  if (initializing) await initializing.catch(() => {});
+  const currentDialog = debuggerSessions.get(tabId)?.dialog;
+  if (currentDialog) return dialogOpenedResult(command, currentDialog);
+  if (interruptedSteps.has(tabId)) {
+    return {
+      ...createBaseResult(command, 'executePlan'),
+      errorCode: 'operation_pending',
+      error: 'The operation interrupted by a dialog is still settling. Wait for it before issuing another page action; do not retry it.'
+    };
+  }
+
+  let notify;
+  const opened = new Promise(resolve => { notify = resolve; });
+  let waiters = dialogWaiters.get(tabId);
+  if (!waiters) dialogWaiters.set(tabId, waiters = new Set());
+  waiters.add(notify);
+  const execution = Promise.resolve().then(() => executePlanStep(command, step));
+  try {
+    const winner = await Promise.race([
+      execution.then(result => ({ result })),
+      opened.then(dialog => ({ dialog }))
+    ]);
+    if (winner.dialog) {
+      // The original browser action is already dispatched. Let it settle after
+      // the dialog closes, but never start another step of its execution plan.
+      interruptedSteps.set(tabId, execution);
+      const cleanup = () => {
+        if (interruptedSteps.get(tabId) === execution) interruptedSteps.delete(tabId);
+      };
+      void execution.then(cleanup, cleanup);
+      return dialogOpenedResult(command, winner.dialog);
+    }
+    const dialog = debuggerSessions.get(tabId)?.dialog;
+    return dialog ? dialogOpenedResult(command, dialog) : winner.result;
+  } finally {
+    waiters.delete(notify);
+    if (!waiters.size && dialogWaiters.get(tabId) === waiters) dialogWaiters.delete(tabId);
+  }
 }
 
 async function executePlanStep(command, step) {
@@ -929,6 +992,42 @@ async function executeContentStep(command, operation, baseResult) {
 
 async function executeDebuggerStep(command, operation, baseResult) {
   switch (operation) {
+    case 'getDialog': {
+      const session = await ensureDebuggerSession(command.tabId);
+      return { ...baseResult, success: true, exists: Boolean(session.dialog), dialog: session.dialog };
+    }
+    case 'handleDialog': {
+      const session = await ensureDebuggerSession(command.tabId);
+      const dialog = session.dialog;
+      if (!dialog) throw createCommandError('dialog_not_found', 'No active JavaScript dialog is tracked.');
+      if (typeof command.dialogId !== 'string' || !command.dialogId.trim() || typeof command.accept !== 'boolean') {
+        throw createCommandError('validation_failed', 'dialogId and explicit boolean accept are required.');
+      }
+      if (command.dialogId !== dialog.dialogId || session.handlingDialog) {
+        throw createCommandError('dialog_changed', 'The dialog changed or is already being handled. Read page_get_dialog again.');
+      }
+      if (command.promptText != null && (dialog.type !== 'prompt' || !command.accept)) {
+        throw createCommandError('validation_failed', 'promptText is only supported when accepting a prompt.');
+      }
+      if (!isTabAuthorized(command.tabId)) {
+        throw createCommandError('tab_not_authorized', 'Tab authorization was revoked.');
+      }
+      session.handlingDialog = true;
+      const parameters = { accept: command.accept };
+      if (command.promptText != null) parameters.promptText = command.promptText;
+      try {
+        await chrome.debugger.sendCommand({ tabId: command.tabId }, 'Page.handleJavaScriptDialog', parameters);
+      } catch (error) {
+        if (session.dialog === dialog) session.handlingDialog = false;
+        throw error;
+      }
+      // The close event normally clears the state; do not clear a newly opened dialog.
+      if (session.dialog === dialog) {
+        session.dialog = null;
+        session.handlingDialog = false;
+      }
+      return { ...baseResult, success: true, exists: Boolean(session.dialog), dialog: session.dialog };
+    }
     case 'evaluate':
       return executePageAction(command, 'pageEvaluate', baseResult);
     case 'captureScreenshot':
@@ -1026,6 +1125,9 @@ function createPlanStepCommand(command, step) {
     matchMode: step?.matchMode ?? command?.matchMode ?? null,
     waitState: step?.waitState ?? command?.waitState ?? null,
     script: step?.script ?? command?.script ?? null,
+    dialogId: step?.dialogId ?? null,
+    accept: step?.accept ?? null,
+    promptText: step?.promptText ?? null,
     query: step?.query ?? command?.query ?? null,
     onlyVisible: typeof step?.onlyVisible === 'boolean' ? step.onlyVisible : command?.onlyVisible,
     interactiveOnly: typeof step?.interactiveOnly === 'boolean' ? step.interactiveOnly : command?.interactiveOnly,
@@ -1052,6 +1154,7 @@ function mergeAutomationResults(baseResult, stepResult) {
     readyState: stepResult?.readyState ?? baseResult.readyState,
     valueJson: stepResult?.valueJson ?? baseResult.valueJson,
     screenshotBase64: stepResult?.screenshotBase64 ?? baseResult.screenshotBase64,
+    dialog: stepResult?.dialog ?? null,
     errorCode: stepResult?.errorCode ?? null,
     error: stepResult?.error ?? null
   };
@@ -1282,6 +1385,23 @@ async function ensureDebuggerSession(tabId) {
   if (!isTabAuthorized(tabId)) {
     throw createCommandError('tab_not_authorized', `Tab ${tabId} is not authorized by the browser user.`);
   }
+  const pending = debuggerInitializations.get(tabId);
+  if (pending) return pending;
+  const existing = debuggerSessions.get(tabId);
+  if (existing?.attached) return existing;
+  const initialization = initializeDebuggerSession(tabId);
+  debuggerInitializations.set(tabId, initialization);
+  try {
+    return await initialization;
+  } finally {
+    if (debuggerInitializations.get(tabId) === initialization) debuggerInitializations.delete(tabId);
+  }
+}
+
+async function initializeDebuggerSession(tabId) {
+  if (!isTabAuthorized(tabId)) {
+    throw createCommandError('tab_not_authorized', `Tab ${tabId} is not authorized by the browser user.`);
+  }
 
   const existing = debuggerSessions.get(tabId);
   if (existing?.attached) {
@@ -1295,6 +1415,8 @@ async function ensureDebuggerSession(tabId) {
   const session = {
     tabId,
     attached: true,
+    dialog: null,
+    handlingDialog: false,
     consoleMessages: [],
     networkRequests: [],
     networkRequestsById: new Map()
@@ -1303,10 +1425,11 @@ async function ensureDebuggerSession(tabId) {
   debuggerSessions.set(tabId, session);
 
   try {
+    if (!isTabAuthorized(tabId)) throw createCommandError('tab_not_authorized', 'Tab authorization was revoked.');
+    await chrome.debugger.sendCommand(debuggee, 'Page.enable');
     await chrome.debugger.sendCommand(debuggee, 'Runtime.enable');
     await chrome.debugger.sendCommand(debuggee, 'Log.enable');
     await chrome.debugger.sendCommand(debuggee, 'Network.enable');
-    await chrome.debugger.sendCommand(debuggee, 'Page.enable');
   } catch (error) {
     debuggerSessions.delete(tabId);
     try {
@@ -1693,6 +1816,24 @@ function createKeyDefinition(key) {
 
 function handleDebuggerEvent(session, method, params) {
   switch (method) {
+    case 'Page.javascriptDialogOpening': {
+      if (!isTabAuthorized(session.tabId)) break;
+      const dialog = {
+        dialogId: crypto.randomUUID(),
+        type: params?.type ?? '',
+        message: params?.message ?? '',
+        url: params?.url ?? null,
+        defaultPrompt: params?.type === 'prompt' ? (params?.defaultPrompt ?? '') : null
+      };
+      session.dialog = dialog;
+      session.handlingDialog = false;
+      for (const notify of dialogWaiters.get(session.tabId) ?? []) notify(dialog);
+      break;
+    }
+    case 'Page.javascriptDialogClosed':
+      session.dialog = null;
+      session.handlingDialog = false;
+      break;
     case 'Runtime.consoleAPICalled':
       appendBufferedEntry(session.consoleMessages, {
         source: 'runtime',

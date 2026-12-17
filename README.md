@@ -78,6 +78,10 @@ The server currently exposes these MCP tools:
   Captures a page screenshot through the browser debugger protocol.
 - `page_console_messages`
   Returns buffered console and runtime messages collected from the authorized page.
+- `page_get_dialog`
+  Reads the tracked native JavaScript dialog (alert, confirm, prompt or beforeunload). `exists=false` means none is tracked; `dialog` contains its ID, type, message, URL and default prompt.
+- `page_handle_dialog`
+  Accepts or dismisses the exact `dialogId` with explicit `accept`; optionally supplies `promptText` for an accepted prompt. Never automatically accepts a dialog.
 - `page_network_requests`
   Returns buffered network activity collected from the authorized page.
 - `page_set_viewport_preset`
@@ -148,7 +152,7 @@ This means most future behavior changes should happen in the server-side plan bu
 - Viewport presets currently override viewport size only. They do not emulate touch, mobile UA, DPR, or device frames.
 - `page_console_messages` and `page_network_requests` are in-memory buffers owned by the extension background worker.
 - `page_wait_for_load_state` currently supports `load` and `domcontentloaded`, not `networkidle`.
-- There is still no dialog, download, upload, popup, worker, or response-body tool yet.
+- Native JavaScript dialogs are tracked through CDP while the authorized tab has an active debugger session. A blocked execution-plan step returns `dialog_opened`; handle the dialog explicitly, do not repeat the initiating operation. The original browser operation may finish after the dialog closes; `operation_pending` means it is still settling. Dialogs opened before attachment may not be observable. Browser permission prompts, downloads, uploads, popups, workers and response-body tools are not supported.
 
 ## Running locally
 
@@ -448,7 +452,7 @@ The current API now has a page/locator shape, but it is still far from the full 
 2. Add richer locator operations such as `press`, `hover`, `check`, `uncheck`, `select_option`, `nth`, and role/text locators instead of CSS-only selectors.
 3. Add page metadata helpers such as `page_info`, plus richer screenshot options.
 4. Extend the new debugger-backed observability tools with failed requests, response bodies, and optionally tracing.
-5. Add explicit handling for dialogs, file upload, downloads, popups, and workers.
+5. Add explicit handling for file upload, downloads, popups, and workers.
 6. Consider a `chrome.debugger`-backed path for the observability-heavy features where DOM injection alone is not enough.
 
 That path would move the project from a raw DOM command gateway toward a real "attached browser automation" MCP server.

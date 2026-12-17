@@ -17,7 +17,7 @@ async function waitFor(check, timeout = 3000) {
   assert.fail('Timed out waiting for background agent condition.');
 }
 
-function createHarness({ count = 3, online = false, sessionStorage = {}, beforeRegistrationAck, acceptCommand = true } = {}) {
+function createHarness({ count = 3, online = false, sessionStorage = {}, beforeRegistrationAck, acceptCommand = true, debuggerCommand } = {}) {
   const tabs = Array.from({ length: count }, (_, i) => ({
     id: i + 1, windowId: 1, active: i === 0,
     title: 'Tab ' + (i + 1), url: 'https://example.com/' + (i + 1)
@@ -118,7 +118,7 @@ function createHarness({ count = 3, online = false, sessionStorage = {}, beforeR
     debugger: {
       onEvent: event('debugEvent'), onDetach: event('debugDetach'),
       getTargets: async () => [], attach: async () => {},
-      sendCommand: async () => ({}), detach: async () => {}
+      sendCommand: async (target, method, params) => debuggerCommand ? debuggerCommand(target, method, params, listeners) : ({}), detach: async () => {}
     },
     alarms: { onAlarm: event('alarm'), create: () => {}, clear: async () => {} }
   };
@@ -143,6 +143,7 @@ function createHarness({ count = 3, online = false, sessionStorage = {}, beforeR
   vm.runInNewContext(source, context, { filename: 'background-agent.js' });
   return {
     saved, tabs, invocations, sockets, listeners,
+    execute(command) { return context.executeCommand(command); },
     setOnline(value) { connected = value; },
     failStorage(value) { failStorageSet = value; },
     async message(type, tabId, additional = {}) {
@@ -256,4 +257,45 @@ test('server rejecting receipt prevents execution and completion', async () => {
   await waitFor(() => h.invocations.some(i => i.target === 'AcceptCommand'));
   await waitFor(async () => (await h.status()).syncStatus === 'Synced');
   assert.equal(h.invocations.some(i => i.target === 'CompleteCommand' || i.target === 'ReportCommandFinished'), false);
+});
+
+test('native confirm interrupts evaluation; only its exact ID can be handled, then operations resume', async () => {
+  let finishEvaluation;
+  let handled = 0;
+  const h = createHarness({ count: 2, debuggerCommand: async (target, method, params, listeners) => {
+    if (method === 'Runtime.evaluate') {
+      listeners.debugEvent(target, 'Page.javascriptDialogOpening', {
+        type: 'confirm', message: 'Delete?', url: 'https://example.com/1'
+      });
+      return new Promise(resolve => { finishEvaluation = resolve; });
+    }
+    if (method === 'Page.handleJavaScriptDialog') {
+      handled++;
+      assert.equal(params.accept, false);
+      listeners.debugEvent(target, 'Page.javascriptDialogClosed', { result: false });
+      finishEvaluation({ result: { value: false } });
+    }
+    return {};
+  } });
+  await h.message('authorizeTab', 1);
+  const command = (operation, extra = {}, tabId = 1) => ({
+    commandId: crypto.randomUUID(), tabId, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation, ...extra }] }
+  });
+  const result = await h.execute(command('evaluate', { script: 'confirm("Delete?")' }));
+  assert.equal(result.errorCode, 'dialog_opened');
+  assert.equal(result.dialog.message, 'Delete?');
+  const dialogId = result.dialog.dialogId;
+  const read = await h.execute(command('getDialog'));
+  assert.equal(read.success, true);
+  assert.equal(read.dialog.dialogId, dialogId);
+  assert.equal((await h.execute(command('handleDialog', { dialogId: 'stale', accept: false }))).errorCode, 'dialog_changed');
+  assert.equal((await h.execute(command('handleDialog', { dialogId, accept: true }, 2))).errorCode, 'tab_not_authorized');
+  assert.equal(handled, 0);
+  assert.equal((await h.execute(command('handleDialog', { dialogId, accept: false }))).success, true);
+  assert.equal(handled, 1);
+  assert.equal((await h.execute(command('getDialog'))).exists, false);
+  assert.equal((await h.execute(command('handleDialog', { dialogId, accept: false }))).errorCode, 'dialog_not_found');
+  await h.message('revokeTab', 1);
+  assert.equal((await h.execute(command('getDialog'))).errorCode, 'tab_not_authorized');
 });

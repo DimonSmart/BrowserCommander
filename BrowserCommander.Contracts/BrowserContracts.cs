@@ -58,6 +58,10 @@ public static class BrowserCommandErrorCodes
     public const string TabNotAuthorized = "tab_not_authorized";
     public const string TabNotFound = "tab_not_found";
     public const string ExecutionFailed = "execution_failed";
+    public const string DialogOpened = "dialog_opened";
+    public const string DialogNotFound = "dialog_not_found";
+    public const string DialogChanged = "dialog_changed";
+    public const string OperationPending = "operation_pending";
 }
 
 public static class BrowserCommandDefaults
@@ -176,9 +180,24 @@ public sealed class BrowserAutomationResult
 
     public string? ScreenshotBase64 { get; set; }
 
+    public BrowserJavaScriptDialog? Dialog { get; set; }
+
     public string? ErrorCode { get; set; }
 
     public string? Error { get; set; }
+}
+
+public sealed class BrowserJavaScriptDialog
+{
+    public string DialogId { get; set; } = string.Empty;
+
+    public string Type { get; set; } = string.Empty;
+
+    public string Message { get; set; } = string.Empty;
+
+    public string? Url { get; set; }
+
+    public string? DefaultPrompt { get; set; }
 }
 
 public sealed class BrowserTabDescriptor
