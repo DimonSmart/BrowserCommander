@@ -154,6 +154,69 @@ public sealed class BrowserAutomationServiceTests
     }
 
     [Fact]
+    public async Task Receipt_IsBoundToCurrentConnectionAndCannotBeAcceptedTwice()
+    {
+        var proxy = new TestClientProxy();
+        var service = CreateService(proxy: proxy);
+        var registration = CreateRegistration("a", "Edge", CreateTab(7, "https://example.com"));
+        registration.Capabilities.SupportsCommandReceipts = true;
+        service.RegisterAgent("correct", registration);
+        var pending = service.ExecuteCommandAsync(new BrowserAutomationCommand
+        {
+            AgentId = "a", TabId = 7, Action = BrowserCommandActions.PageTitle
+        }, CancellationToken.None);
+        var command = await proxy.WaitForCommandSentAsync();
+        Assert.True(command.RequiresReceipt);
+        Assert.False(service.AcceptCommand("other", command.CommandId));
+        Assert.True(service.AcceptCommand("correct", command.CommandId));
+        Assert.False(service.AcceptCommand("correct", command.CommandId));
+        service.ReportCommandFinished("correct", command.CommandId);
+        service.CompleteCommand("correct", new BrowserAutomationResult
+        {
+            CommandId = command.CommandId, AgentId = "a", TabId = 7,
+            Action = command.Action, Success = true
+        });
+        Assert.True((await pending).Success);
+        Assert.False(service.AcceptCommand("correct", command.CommandId));
+    }
+
+    [Fact]
+    public async Task MissingReceipt_ReturnsDeliveryTimeoutAndRejectsLateExecution()
+    {
+        var proxy = new TestClientProxy();
+        var service = CreateService(proxy: proxy);
+        var registration = CreateRegistration("a", "Edge", CreateTab(7, "https://example.com"));
+        registration.Capabilities.SupportsCommandReceipts = true;
+        service.RegisterAgent("c", registration);
+        var result = await service.ExecuteCommandAsync(new BrowserAutomationCommand
+        {
+            AgentId = "a", TabId = 7, Action = BrowserCommandActions.PageTitle, TimeoutMs = 100
+        }, CancellationToken.None);
+        Assert.Equal(BrowserCommandErrorCodes.CommandDeliveryTimeout, result.ErrorCode);
+        Assert.Contains("agent receipt", result.Error);
+        Assert.False(service.AcceptCommand("c", result.CommandId));
+        Assert.Single(proxy.SentMethods);
+    }
+
+    [Fact]
+    public async Task SameConnectionReregistration_EndsPreviousGeneration()
+    {
+        var proxy = new TestClientProxy();
+        var service = CreateService(proxy: proxy);
+        var registration = CreateRegistration("a", "Edge", CreateTab(7, "https://example.com"));
+        registration.Capabilities.SupportsCommandReceipts = true;
+        service.RegisterAgent("c", registration);
+        var pending = service.ExecuteCommandAsync(new BrowserAutomationCommand
+        {
+            AgentId = "a", TabId = 7, Action = BrowserCommandActions.PageTitle
+        }, CancellationToken.None);
+        var command = await proxy.WaitForCommandSentAsync();
+        service.RegisterAgent("c", registration);
+        Assert.False(service.AcceptCommand("c", command.CommandId));
+        Assert.Equal("session_replaced", (await pending).ErrorCode);
+    }
+
+    [Fact]
     public void PageId_Encoding_RemainsBackwardsCompatible()
     {
         var pageId = BrowserPageRef.CreatePageId("shared:agent", 7);

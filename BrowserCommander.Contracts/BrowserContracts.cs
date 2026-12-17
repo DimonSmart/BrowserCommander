@@ -47,6 +47,7 @@ public static class BrowserCommandErrorCodes
     public const string AgentDisconnected = "agent_disconnected";
     public const string RequestAborted = "request_aborted";
     public const string Timeout = "timeout";
+    public const string CommandDeliveryTimeout = "command_delivery_timeout";
     public const string UnsupportedAction = "unsupported_action";
     public const string UnsupportedWaitState = "unsupported_wait_state";
     public const string UnsupportedMatchMode = "unsupported_match_mode";
@@ -139,6 +140,8 @@ public sealed class BrowserAutomationCommand
     public bool ClearBuffer { get; set; }
 
     public int TimeoutMs { get; set; } = BrowserCommandDefaults.TimeoutMs;
+
+    public bool RequiresReceipt { get; set; }
 }
 
 public sealed class BrowserAutomationResult
