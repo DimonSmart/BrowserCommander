@@ -8,7 +8,7 @@ on:
 jobs:
   verify:
     # Pin a Playwright-supported distribution; ubuntu-latest may change independently.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
