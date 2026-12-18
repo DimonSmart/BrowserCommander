@@ -18,12 +18,14 @@ public sealed class McpContractE2ETests : BrowserCommanderE2ETestBase
             var tools = await session.Mcp.ListToolsAsync();
             var toolNames = tools.Select(tool => tool.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
-            Assert.Equal(33, toolNames.Length);
+            Assert.Equal(36, toolNames.Length);
             Assert.Equal(
                 [
                     "browser_connection_status",
                     "browser_list_pages",
                     "browser_list_viewport_presets",
+                    "clipboard_read_text",
+                    "clipboard_write_text",
                     "locator_click",
                     "locator_count",
                     "locator_drag_to",
@@ -47,6 +49,7 @@ public sealed class McpContractE2ETests : BrowserCommanderE2ETestBase
                     "page_goto",
                     "page_handle_dialog",
                     "page_network_requests",
+                    "page_press",
                     "page_reload",
                     "page_screenshot",
                     "page_set_viewport_preset",
