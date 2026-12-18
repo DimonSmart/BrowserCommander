@@ -53,7 +53,7 @@ public sealed class StdioMcpWireTests
                 ? """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
                 : NewRequest(2, "tools/list"), timeout.Token);
             var tools = listing.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-            Assert.Equal(33, tools.Length);
+            Assert.Equal(36, tools.Length);
             var names = tools.Select(tool => tool.GetProperty("name").GetString()).ToArray();
             Assert.Equal(names.OrderBy(n => n, StringComparer.Ordinal), names);
             Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count());
