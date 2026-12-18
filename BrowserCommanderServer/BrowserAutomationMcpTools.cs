@@ -525,13 +525,14 @@ public static class BrowserAutomationMcpTools
         [Description("Page identifier returned by browser_list_pages.")] string pageId,
         [Description("CSS selector of the target element.")] string selector,
         [Description("Optional timeout in milliseconds. When omitted, uses the extension-configured default timeout.")] int timeoutMs = 0,
+        [Description("Optional mouse modifiers: Control, Shift, Alt, Meta. Multiple modifiers may be combined.")] string[]? modifiers = null,
         IServiceProvider services = null!,
         CancellationToken cancellationToken = default)
     {
         return ExecutePlanAsync(
             services,
             pageId,
-            BrowserCommandPlanBuilder.LocatorClick(selector),
+            BrowserCommandPlanBuilder.LocatorClick(selector, modifiers),
             timeoutMs,
             cancellationToken);
     }
@@ -552,6 +553,7 @@ public static class BrowserAutomationMcpTools
         [Description("Mouse button to hold during the drag. Supported values: left, middle, right.")] string button = "left",
         [Description("Number of intermediate mouse move events between source and target. Supported range: 1 to 100.")] int moveSteps = 12,
         [Description("Optional timeout in milliseconds. When omitted, uses the extension-configured default timeout.")] int timeoutMs = 0,
+        [Description("Optional modifiers held for the duration of the drag: Control, Shift, Alt, Meta.")] string[]? modifiers = null,
         IServiceProvider services = null!,
         CancellationToken cancellationToken = default)
     {
@@ -573,7 +575,8 @@ public static class BrowserAutomationMcpTools
                 sourceSelector,
                 targetSelector,
                 normalizedButton,
-                moveSteps),
+                moveSteps,
+                modifiers),
             timeoutMs,
             cancellationToken);
     }
@@ -611,11 +614,11 @@ public static class BrowserAutomationMcpTools
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Focuses a locator on an already-open authorized page and presses a keyboard key, such as Enter.")]
+    [Description("Focuses a locator and sends a real browser key or combination, for example Space, Control+V, or Control+Shift+Z.")]
     public static Task<BrowserAutomationResult> LocatorPress(
         [Description("Page identifier returned by browser_list_pages.")] string pageId,
         [Description("CSS selector of the target element.")] string selector,
-        [Description("Keyboard key to press, for example Enter, Tab, Escape, ArrowDown, or a single character.")] string key,
+        [Description("Key or combination using + separators: Control, Shift, Alt, Meta, Space, Enter, arrows, letters or digits.")] string key,
         [Description("Optional timeout in milliseconds. When omitted, uses the extension-configured default timeout.")] int timeoutMs = 0,
         IServiceProvider services = null!,
         CancellationToken cancellationToken = default)
@@ -626,6 +629,61 @@ public static class BrowserAutomationMcpTools
             BrowserCommandPlanBuilder.LocatorPress(selector, key),
             timeoutMs,
             cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "page_press",
+        Title = "Press Key On Active Element",
+        ReadOnly = false,
+        Destructive = false,
+        Idempotent = false,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Sends a real key or combination to the currently focused element without changing focus.")]
+    public static Task<BrowserAutomationResult> PagePress(
+        [Description("Authorized page identifier.")] string pageId,
+        [Description("Key or combination, for example Control+Space or Shift+Tab.")] string key,
+        [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
+        IServiceProvider services = null!,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.PagePress(key), timeoutMs, cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "clipboard_read_text",
+        Title = "Read Page Clipboard Text",
+        ReadOnly = true,
+        Idempotent = false,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Reads real clipboard text through the authorized page's Clipboard API. Requires secure context and browser clipboard-read permission; never grants permission automatically.")]
+    public static Task<BrowserAutomationResult> ClipboardReadText(
+        [Description("Authorized page identifier.")] string pageId,
+        [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
+        IServiceProvider services = null!,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.ClipboardReadText(), timeoutMs, cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "clipboard_write_text",
+        Title = "Write Page Clipboard Text",
+        ReadOnly = false,
+        Destructive = false,
+        Idempotent = false,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Writes real clipboard text through the authorized page's Clipboard API. Requires secure context and browser clipboard-write permission; never grants permission automatically.")]
+    public static Task<BrowserAutomationResult> ClipboardWriteText(
+        [Description("Authorized page identifier.")] string pageId,
+        [Description("Text to write to the real clipboard.")] string text,
+        [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
+        IServiceProvider services = null!,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.ClipboardWriteText(text), timeoutMs, cancellationToken);
     }
 
     [McpServerTool(

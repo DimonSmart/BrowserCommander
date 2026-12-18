@@ -96,7 +96,11 @@ function createHarness({ count = 3, online = false, sessionStorage = {}, beforeR
         if (!tab) throw Error('No tab');
         return tab;
       },
-      create: async () => ({})
+      create: async () => ({}),
+      update: async () => ({})
+    },
+    scripting: {
+      executeScript: async () => [{ result: { exists: true, visible: true, x: 45, y: 55 } }]
     },
     storage: {
       session: {
@@ -329,4 +333,122 @@ test('prompt input is explicit and user-driven closing clears the tracked dialog
   assert.equal((await h.execute(command('getDialog'))).dialog.type, 'alert');
   h.listeners.debugEvent({tabId: 1}, 'Page.javascriptDialogClosed', {result: true});
   assert.equal((await h.execute(command('getDialog'))).exists, false);
+});
+
+
+test('keyboard combinations preserve CDP modifier flags and release every key', async () => {
+  const calls = [];
+  const h = createHarness({ count: 1, debuggerCommand: async (target, method, params) => {
+    if (method === 'Input.dispatchKeyEvent') calls.push(params);
+    return {};
+  } });
+  await h.message('authorizeTab', 1);
+  const press = async key => h.execute({
+    commandId: crypto.randomUUID(), tabId: 1, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation: 'pressKey', key }] }
+  });
+  for (const key of ['Space', 'Control+Space', 'Control+V', 'Shift+ArrowDown',
+    'Control+Shift+Z', 'Meta+A', 'Alt+ArrowLeft', 'Shift+Tab']) {
+    calls.length = 0;
+    const result = await press(key);
+    assert.equal(result.success, true, key + ': ' + result.error);
+    assert.equal(calls.at(-1).type, 'keyUp');
+    assert.equal(calls.at(-1).modifiers, 0);
+    assert.equal(calls.some(event => event.type === 'rawKeyDown' || event.type === 'keyDown'), true);
+    if (key.startsWith('Control+')) {
+      assert.equal(calls.some(event => event.modifiers & 2), true);
+    }
+    if (key.startsWith('Meta+')) {
+      assert.equal(calls.some(event => event.modifiers & 4), true);
+    }
+  }
+  calls.length = 0;
+  assert.equal((await press('Control+NoSuchKey')).errorCode, 'unsupported_action');
+  assert.equal(calls.length, 0);
+  assert.equal((await press('Control+Control+V')).errorCode, 'validation_failed');
+  assert.equal(calls.length, 0);
+});
+
+test('keyboard cleans up modifier after debugger key failure', async () => {
+  const calls = [];
+  const h = createHarness({ count: 1, debuggerCommand: async (target, method, params) => {
+    if (method === 'Input.dispatchKeyEvent') {
+      calls.push(params);
+      if (params.key === 'v' && params.type === 'rawKeyDown') throw Error('Simulated input failure');
+    }
+    return {};
+  } });
+  await h.message('authorizeTab', 1);
+  const result = await h.execute({
+    commandId: 'fail-key', tabId: 1, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation: 'pressKey', key: 'Control+v' }] }
+  });
+  assert.equal(result.success, false);
+  assert.equal(calls.at(-1).key, 'Control');
+  assert.equal(calls.at(-1).type, 'keyUp');
+  assert.equal(calls.at(-1).modifiers, 0);
+});
+
+test('mouse clicks and drags use CDP modifier flags without persistent key state', async () => {
+  const events = [];
+  const h = createHarness({ count: 1, debuggerCommand: async (target, method, params) => {
+    if (method === 'Input.dispatchMouseEvent') events.push(params);
+    return {};
+  } });
+  await h.message('authorizeTab', 1);
+  const command = (operation, extra) => ({
+    commandId: crypto.randomUUID(), tabId: 1, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation, ...extra }] }
+  });
+  const click = await h.execute(command('clickLocator', {
+    selector: '#one', modifiers: ['Control', 'Shift']
+  }));
+  assert.equal(click.success, true, click.error);
+  assert.equal(events.filter(x => x.type === 'mousePressed' || x.type === 'mouseReleased').every(x => x.modifiers === 10), true);
+  events.length = 0;
+  const ordinary = await h.execute(command('clickLocator', { selector: '#one', modifiers: [] }));
+  assert.equal(ordinary.success, true);
+  assert.equal(events.every(x => x.modifiers === 0), true);
+  events.length = 0;
+  const drag = await h.execute(command('dragLocatorTo', {
+    sourceSelector: '#one', targetSelector: '#two', button: 'left', moveSteps: 2,
+    modifiers: ['Control']
+  }));
+  assert.equal(drag.success, true, drag.error);
+  assert.equal(events.filter(x => x.type === 'mousePressed').every(x => x.modifiers === 2), true);
+  events.length = 0;
+  assert.equal((await h.execute(command('clickLocator', {
+    selector: '#one', modifiers: ['Unknown']
+  }))).errorCode, 'validation_failed');
+  assert.equal(events.length, 0);
+});
+
+test('clipboard tools return actual page Clipboard API results and report denial', async () => {
+  const expressions = [];
+  const h = createHarness({ count: 1, debuggerCommand: async (target, method, params) => {
+    if (method === 'Runtime.evaluate') {
+      expressions.push(params.expression);
+      if (params.expression.includes('readText')) return { result: { value: 'copied text' } };
+      return { result: { value: true } };
+    }
+    return {};
+  } });
+  await h.message('authorizeTab', 1);
+  const command = (operation, text) => ({
+    commandId: crypto.randomUUID(), tabId: 1, action: 'executePlan',
+    plan: { steps: [{ kind: 'debugger', operation, ...(text == null ? {} : { text }) }] }
+  });
+  const read = await h.execute(command('readClipboardText'));
+  assert.equal(read.success, true);
+  assert.equal(read.text, 'copied text');
+  const write = await h.execute(command('writeClipboardText', 'hello " world'));
+  assert.equal(write.success, true);
+  assert.equal(expressions.some(x => x.includes('hello \\" world')), true);
+  const denied = createHarness({ count: 1, debuggerCommand: async (target, method) => {
+    if (method === 'Runtime.evaluate')
+      return { exceptionDetails: { text: 'NotAllowedError' } };
+    return {};
+  } });
+  await denied.message('authorizeTab', 1);
+  assert.equal((await denied.execute(command('readClipboardText'))).errorCode, 'clipboard_access_denied');
 });

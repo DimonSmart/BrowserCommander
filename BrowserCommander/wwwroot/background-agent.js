@@ -1070,6 +1070,20 @@ async function executeDebuggerStep(command, operation, baseResult) {
         exists: true,
         visible: true
       };
+    case 'clickLocator': {
+      await clickLocatorWithModifiers(command.tabId, command.frameId, command.selector, command.modifiers);
+      return { ...baseResult, success: true, exists: true, visible: true };
+    }
+    case 'readClipboardText': {
+      const value = await evaluateClipboardCommand(command.tabId, 'read');
+      return { ...baseResult, success: true, text: value };
+    }
+    case 'writeClipboardText': {
+      if (typeof command.text !== 'string')
+        throw createCommandError('validation_failed', 'text must be a string.');
+      await evaluateClipboardCommand(command.tabId, 'write', command.text);
+      return { ...baseResult, success: true };
+    }
     case 'dragLocatorTo': {
       await dragLocatorTo(
         command.tabId,
@@ -1078,7 +1092,8 @@ async function executeDebuggerStep(command, operation, baseResult) {
         command.targetSelector,
         command.button,
         command.moveSteps,
-        command.timeoutMs);
+        command.timeoutMs,
+        command.modifiers);
       const tab = await getTabOrThrow(command.tabId);
       return {
         ...baseResult,
@@ -1119,6 +1134,7 @@ function createPlanStepCommand(command, step) {
     targetSelector: step?.targetSelector ?? command?.targetSelector ?? null,
     text: step?.text ?? command?.text ?? null,
     key: step?.key ?? command?.key ?? null,
+    modifiers: step?.modifiers ?? command?.modifiers ?? null,
     button: step?.button ?? command?.button ?? 'left',
     moveSteps: Number.isInteger(step?.moveSteps) ? step.moveSteps : command?.moveSteps,
     url: step?.url ?? command?.url ?? null,
@@ -1555,53 +1571,165 @@ async function focusLocator(tabId, frameId, selector, timeoutMs) {
   }
 }
 
+// CDP sends trusted input events. Modifiers are released in reverse order even when
+// the underlying shortcut or debugger transport fails.
 async function pressKeyOnTab(tabId, key) {
+  const combination = parseKeyCombination(key);
   await ensureDebuggerSession(tabId);
+  let modifierMask = 0;
+  const pressed = [];
+  let failed = false;
 
-  const keyDefinition = createKeyDefinition(key);
-  const basePayload = {
-    key: keyDefinition.key,
-    code: keyDefinition.code,
-    windowsVirtualKeyCode: keyDefinition.windowsVirtualKeyCode,
-    nativeVirtualKeyCode: keyDefinition.nativeVirtualKeyCode
-  };
-
-  const keyDownPayload = {
-    ...basePayload,
-    type: keyDefinition.keyDownType
-  };
-
-  if (keyDefinition.text) {
-    keyDownPayload.text = keyDefinition.text;
-    keyDownPayload.unmodifiedText = keyDefinition.unmodifiedText ?? keyDefinition.text;
+  async function sendKey(definition, type, mask, extra = {}) {
+    await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
+      type,
+      key: definition.key,
+      code: definition.code,
+      windowsVirtualKeyCode: definition.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: definition.nativeVirtualKeyCode,
+      modifiers: mask,
+      ...extra
+    });
   }
 
-  await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', keyDownPayload);
-
-  if (keyDefinition.dispatchCharEvent && keyDefinition.text) {
-    await chrome.debugger.sendCommand(
-      { tabId },
-      'Input.dispatchKeyEvent',
-      {
-        ...basePayload,
-        type: 'char',
-        text: keyDefinition.text,
-        unmodifiedText: keyDefinition.unmodifiedText ?? keyDefinition.text
-      }
-    );
-  }
-
-  await chrome.debugger.sendCommand(
-    { tabId },
-    'Input.dispatchKeyEvent',
-    {
-      ...basePayload,
-      type: 'keyUp'
+  try {
+    for (const modifier of combination.modifiers) {
+      const definition = createModifierKeyDefinition(modifier);
+      modifierMask |= MODIFIER_BITS[modifier];
+      await sendKey(definition, 'rawKeyDown', modifierMask);
+      pressed.push({ definition, modifier });
     }
-  );
+
+    const definition = createKeyDefinition(combination.key);
+    const textAllowed = (modifierMask & (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta)) === 0;
+    const keyDownType = textAllowed ? definition.keyDownType : 'rawKeyDown';
+    await sendKey(definition, keyDownType, modifierMask,
+      textAllowed && definition.text
+        ? { text: definition.text, unmodifiedText: definition.unmodifiedText ?? definition.text }
+        : {});
+    pressed.push({ definition, modifier: null });
+
+    if (textAllowed && definition.dispatchCharEvent && definition.text) {
+      await sendKey(definition, 'char', modifierMask, {
+        text: definition.text,
+        unmodifiedText: definition.unmodifiedText ?? definition.text
+      });
+    }
+  } catch (error) {
+    failed = error;
+  } finally {
+    for (const entry of pressed.reverse()) {
+      if (entry.modifier) modifierMask &= ~MODIFIER_BITS[entry.modifier];
+      try {
+        await sendKey(entry.definition, 'keyUp', modifierMask);
+      } catch (error) {
+        if (!failed) failed = error;
+      }
+    }
+  }
+  if (failed) throw failed;
 }
 
-async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, button, moveSteps, timeoutMs) {
+const MODIFIER_BITS = Object.freeze({ Alt: 1, Control: 2, Meta: 4, Shift: 8 });
+
+function normalizeModifierList(modifiers) {
+  if (modifiers == null) return [];
+  if (!Array.isArray(modifiers))
+    throw createCommandError('validation_failed', 'modifiers must be an array.');
+  const result = [];
+  for (const modifier of modifiers) {
+    if (typeof modifier !== 'string' || !Object.hasOwn(MODIFIER_BITS, modifier)
+      || result.includes(modifier)) {
+      throw createCommandError('validation_failed',
+        'Invalid or duplicate modifier. Expected distinct values: Control, Shift, Alt, Meta.');
+    }
+    result.push(modifier);
+  }
+  return result;
+}
+
+function modifierMaskFor(modifiers) {
+  return normalizeModifierList(modifiers).reduce((mask, modifier) => mask | MODIFIER_BITS[modifier], 0);
+}
+
+function parseKeyCombination(key) {
+  if (typeof key !== 'string' || !key.length)
+    throw createCommandError('validation_failed', 'key is required.');
+  const tokens = key === ' ' ? ['Space'] : key.split('+').map(value => value.trim());
+  if (!tokens.length || tokens.some(value => !value))
+    throw createCommandError('validation_failed', 'Invalid keyboard combination.');
+  const primaryKey = tokens[tokens.length - 1];
+  const modifiers = normalizeModifierList(tokens.slice(0, -1));
+  createKeyDefinition(primaryKey); // Validate before sending any key-down events.
+  return { key: primaryKey, modifiers };
+}
+
+function createModifierKeyDefinition(modifier) {
+  const definitions = {
+    Control: { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17 },
+    Shift: { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 },
+    Alt: { key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18 },
+    Meta: { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91 }
+  };
+  const definition = definitions[modifier];
+  if (!definition) throw createCommandError('validation_failed', 'Unknown modifier.');
+  return { ...definition, nativeVirtualKeyCode: definition.windowsVirtualKeyCode };
+}
+
+async function clickLocatorWithModifiers(tabId, frameId, selector, modifiers) {
+  if (frameId != null)
+    throw createCommandError('unsupported_action', 'Modifier clicks currently support only the main frame.');
+  const modifierMask = modifierMaskFor(modifiers);
+  if (!selector?.trim())
+    throw createCommandError('validation_failed', 'selector is required.');
+  await ensureDebuggerSession(tabId);
+  await chrome.tabs.update(tabId, { active: true });
+  await chrome.debugger.sendCommand({ tabId }, 'Page.bringToFront');
+  const point = await resolveLocatorPoint(tabId, selector);
+  let pressed = false;
+  try {
+    await dispatchMouseEvent(tabId, {
+      type: 'mouseMoved', x: point.x, y: point.y,
+      button: 'none', buttons: 0, clickCount: 0, modifiers: modifierMask
+    });
+    await dispatchMouseEvent(tabId, {
+      type: 'mousePressed', x: point.x, y: point.y,
+      button: 'left', buttons: 1, clickCount: 1, modifiers: modifierMask
+    });
+    pressed = true;
+    await dispatchMouseEvent(tabId, {
+      type: 'mouseReleased', x: point.x, y: point.y,
+      button: 'left', buttons: 0, clickCount: 1, modifiers: modifierMask
+    });
+    pressed = false;
+  } finally {
+    if (pressed) {
+      try {
+        await dispatchMouseEvent(tabId, {
+          type: 'mouseReleased', x: point.x, y: point.y,
+          button: 'left', buttons: 0, clickCount: 1, modifiers: 0
+        });
+      } catch { }
+    }
+  }
+}
+
+// Clipboard access is limited to the authorized page's origin and its existing
+// Clipboard API permissions. BrowserCommander never grants permissions implicitly.
+async function evaluateClipboardCommand(tabId, action, text) {
+  const expression = action === 'read'
+    ? '(async () => { if (!navigator.clipboard?.readText) throw new Error("Clipboard API unavailable; use a secure origin."); return await navigator.clipboard.readText(); })()'
+    : `(async () => { if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable; use a secure origin."); await navigator.clipboard.writeText(${JSON.stringify(text)}); return true; })()`;
+  try {
+    const value = await evaluateOnPage(tabId, expression);
+    return action === 'read' ? String(value ?? '') : null;
+  } catch (error) {
+    throw createCommandError('clipboard_access_denied',
+      'Clipboard access failed. Authorize the page and grant clipboard permission in the browser. ' + getErrorMessage(error));
+  }
+}
+
+async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, button, moveSteps, timeoutMs, modifiers = null) {
   if (frameId != null) {
     throw createCommandError(
       'unsupported_action',
@@ -1625,6 +1753,7 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
   const startedAt = Date.now();
   const normalizedMoveSteps = getCommandMoveSteps({ moveSteps });
   const mouseButton = normalizeMouseButton(button);
+  const modifierMask = modifierMaskFor(modifiers);
   const sourcePoint = await resolveLocatorPoint(
     tabId,
     sourceSelector,
@@ -1643,7 +1772,8 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
       y: sourcePoint.y,
       button: 'none',
       buttons: 0,
-      clickCount: 0
+      clickCount: 0,
+      modifiers: modifierMask
     });
 
     ensureTimeoutRemaining(startedAt, effectiveTimeout);
@@ -1654,7 +1784,8 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
       y: sourcePoint.y,
       button: mouseButton.button,
       buttons: mouseButton.buttons,
-      clickCount: 1
+      clickCount: 1,
+      modifiers: modifierMask
     });
     mousePressed = true;
 
@@ -1676,7 +1807,8 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
         y: currentPoint.y,
         button: mouseButton.button,
         buttons: mouseButton.buttons,
-        clickCount: 1
+        clickCount: 1,
+      modifiers: modifierMask
       });
     }
 
@@ -1688,7 +1820,8 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
       y: targetPoint.y,
       button: mouseButton.button,
       buttons: 0,
-      clickCount: 1
+      clickCount: 1,
+      modifiers: modifierMask
     });
     mousePressed = false;
   } finally {
@@ -1700,7 +1833,8 @@ async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, but
           y: currentPoint.y,
           button: mouseButton.button,
           buttons: 0,
-          clickCount: 1
+          clickCount: 1,
+      modifiers: modifierMask
         });
       } catch {
       }
@@ -1753,12 +1887,13 @@ function interpolate(start, end, progress) {
 }
 
 function createKeyDefinition(key) {
-  const normalizedKey = String(key ?? '').trim();
+  const normalizedKey = key === ' ' ? ' ' : String(key ?? '').trim();
   if (!normalizedKey) {
     throw createCommandError('validation_failed', 'key is required.');
   }
 
   const namedKeys = {
+    Space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32, keyDownType: 'keyDown', dispatchCharEvent: true, text: ' ', unmodifiedText: ' ' },
     Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, keyDownType: 'keyDown', dispatchCharEvent: false },
     Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, keyDownType: 'rawKeyDown', dispatchCharEvent: false },
     Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27, keyDownType: 'rawKeyDown', dispatchCharEvent: false },
