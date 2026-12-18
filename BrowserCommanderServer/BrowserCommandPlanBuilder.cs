@@ -119,16 +119,25 @@ public static class BrowserCommandPlanBuilder
             BrowserExecutionOperations.WaitForLoadState,
             step => step.WaitState = waitState);
 
-    public static BrowserExecutionPlan LocatorClick(string selector) =>
-        ContentPlan(
-            BrowserExecutionOperations.ClickLocator,
-            step => step.Selector = selector);
+    public static BrowserExecutionPlan LocatorClick(string selector, string[]? modifiers = null) =>
+        modifiers is { Length: > 0 }
+            ? DebuggerPlan(
+                BrowserExecutionOperations.ClickLocator,
+                step =>
+                {
+                    step.Selector = selector;
+                    step.Modifiers = modifiers;
+                })
+            : ContentPlan(
+                BrowserExecutionOperations.ClickLocator,
+                step => step.Selector = selector);
 
     public static BrowserExecutionPlan LocatorDragTo(
         string sourceSelector,
         string targetSelector,
         string button,
-        int moveSteps) =>
+        int moveSteps,
+        string[]? modifiers = null) =>
         DebuggerPlan(
             BrowserExecutionOperations.DragLocatorTo,
             step =>
@@ -137,6 +146,7 @@ public static class BrowserCommandPlanBuilder
                 step.TargetSelector = targetSelector;
                 step.Button = button;
                 step.MoveSteps = moveSteps;
+                step.Modifiers = modifiers;
             });
 
     public static BrowserExecutionPlan LocatorFill(string selector, string value) =>
@@ -167,6 +177,15 @@ public static class BrowserCommandPlanBuilder
                 }
             ]
         };
+
+    public static BrowserExecutionPlan PagePress(string key) =>
+        DebuggerPlan(BrowserExecutionOperations.PressKey, step => step.Key = key);
+
+    public static BrowserExecutionPlan ClipboardReadText() =>
+        DebuggerPlan(BrowserExecutionOperations.ReadClipboardText);
+
+    public static BrowserExecutionPlan ClipboardWriteText(string text) =>
+        DebuggerPlan(BrowserExecutionOperations.WriteClipboardText, step => step.Text = text);
 
     public static BrowserExecutionPlan LocatorInnerText(string selector) =>
         ContentPlan(

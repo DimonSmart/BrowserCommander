@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Keyboard and Clipboard MCP E2E</title>
+  <style>
+    body { font: 16px system-ui; margin: 24px; }
+    button, input, div[tabindex] { margin: 8px; padding: 12px; }
+    #drag-source, #drop-target { display: inline-block; width: 120px; height: 75px; border: 1px solid black; }
+  </style>
+</head>
+<body>
+  <h1>Keyboard, modifiers, clipboard and drag</h1>
+  <button id="one" type="button">First selectable</button>
+  <button id="two" type="button">Second selectable</button>
+  <input id="copy-source" value="BrowserCommander clipboard example">
+  <input id="paste-target" value="">
+  <div id="press-target" tabindex="0">Keyboard target</div>
+  <div id="drag-source">Drag source</div>
+  <div id="drop-target">Drop target</div>
+  <pre id="event-output"></pre>
+  <script>
+    window.observed = { clicks: [], keys: [], mouse: [], copies: 0, pastes: 0 };
+    const emit = () => {
+      document.getElementById('event-output').textContent = JSON.stringify(window.observed, null, 2);
+    };
+    for (const id of ['one', 'two']) {
+      document.getElementById(id).addEventListener('click', event => {
+        window.observed.clicks.push({
+          id, ctrl: event.ctrlKey, shift: event.shiftKey,
+          alt: event.altKey, meta: event.metaKey, trusted: event.isTrusted
+        });
+        emit();
+      });
+    }
+    for (const type of ['keydown', 'keyup']) {
+      document.addEventListener(type, event => {
+        window.observed.keys.push({
+          type, key: event.key, ctrl: event.ctrlKey, shift: event.shiftKey,
+          alt: event.altKey, meta: event.metaKey, trusted: event.isTrusted
+        });
+        emit();
+      });
+    }
+    for (const type of ['mousedown', 'mousemove', 'mouseup']) {
+      document.getElementById('drag-source').addEventListener(type, event => {
+        window.observed.mouse.push({ type, ctrl: event.ctrlKey, shift: event.shiftKey });
+        emit();
+      });
+    }
+    document.addEventListener('copy', () => { window.observed.copies++; emit(); });
+    document.addEventListener('paste', () => { window.observed.pastes++; emit(); });
+  </script>
+</body>
+</html>

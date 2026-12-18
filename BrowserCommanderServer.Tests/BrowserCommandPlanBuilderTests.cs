@@ -42,6 +42,43 @@ public sealed class BrowserCommandPlanBuilderTests
     }
 
     [Fact]
+    public void LocatorClick_PreservesLegacyPathUnlessModifiersAreRequested()
+    {
+        var ordinary = Assert.Single(BrowserCommandPlanBuilder.LocatorClick("#button").Steps);
+        Assert.Equal(BrowserExecutionStepKinds.ContentScript, ordinary.Kind);
+        Assert.Equal(BrowserExecutionOperations.ClickLocator, ordinary.Operation);
+
+        var modified = Assert.Single(BrowserCommandPlanBuilder.LocatorClick("#button", ["Control", "Shift"]).Steps);
+        Assert.Equal(BrowserExecutionStepKinds.Debugger, modified.Kind);
+        Assert.Equal(BrowserExecutionOperations.ClickLocator, modified.Operation);
+        Assert.Equal("#button", modified.Selector);
+        Assert.Equal(["Control", "Shift"], Assert.IsType<string[]>(modified.Modifiers));
+    }
+
+    [Fact]
+    public void DragAndKeyboardPlans_TransmitModifiersAndFullCombination()
+    {
+        var drag = Assert.Single(BrowserCommandPlanBuilder.LocatorDragTo("#source", "#target", "left", 12, ["Alt"]).Steps);
+        Assert.Equal(["Alt"], Assert.IsType<string[]>(drag.Modifiers));
+        var press = BrowserCommandPlanBuilder.LocatorPress("#input", "Control+Shift+Z");
+        Assert.Equal("Control+Shift+Z", press.Steps[1].Key);
+        var pagePress = Assert.Single(BrowserCommandPlanBuilder.PagePress("Control+Space").Steps);
+        Assert.Equal(BrowserExecutionOperations.PressKey, pagePress.Operation);
+        Assert.Equal("Control+Space", pagePress.Key);
+    }
+
+    [Fact]
+    public void ClipboardPlans_UsePageDebuggerAndExplicitText()
+    {
+        var read = Assert.Single(BrowserCommandPlanBuilder.ClipboardReadText().Steps);
+        Assert.Equal(BrowserExecutionOperations.ReadClipboardText, read.Operation);
+        Assert.Equal(BrowserExecutionStepKinds.Debugger, read.Kind);
+        var write = Assert.Single(BrowserCommandPlanBuilder.ClipboardWriteText("sample").Steps);
+        Assert.Equal(BrowserExecutionOperations.WriteClipboardText, write.Operation);
+        Assert.Equal("sample", write.Text);
+    }
+
+    [Fact]
     public void DialogPlans_UseDebuggerAndRequireExplicitDecision()
     {
         var read = Assert.Single(BrowserCommandPlanBuilder.PageGetDialog().Steps);

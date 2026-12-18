@@ -1,3 +1,6 @@
+> Keyboard modifiers and clipboard: [MCP input automation guide](docs/keyboard-modifiers.md).
+> Includes the root-cause analysis, tool examples, security model and E2E verification.
+
 # BrowserCommander
 
 `BrowserCommander` is a local-first browser automation prototype for the case where the browser is already open, the user is already logged in, and the target page is already in the exact state that matters.

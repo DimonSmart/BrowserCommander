@@ -60,6 +60,9 @@ public sealed class StdioMcpWireTests
             Assert.Equal("browser_connection_status", names[0]);
             Assert.Contains("browser_list_pages", names);
             Assert.Contains("page_screenshot", names);
+            Assert.Contains("page_press", names);
+            Assert.Contains("clipboard_read_text", names);
+            Assert.Contains("clipboard_write_text", names);
 
             var connectionStatus = Assert.Single(tools,
                 tool => tool.GetProperty("name").GetString() == "browser_connection_status");
