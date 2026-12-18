@@ -18,7 +18,7 @@ public sealed class McpContractE2ETests : BrowserCommanderE2ETestBase
             var tools = await session.Mcp.ListToolsAsync();
             var toolNames = tools.Select(tool => tool.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
-            Assert.Equal(33, toolNames.Length);
+            Assert.Equal(36, toolNames.Length);
             Assert.Equal(
                 [
                     "browser_connection_status",
