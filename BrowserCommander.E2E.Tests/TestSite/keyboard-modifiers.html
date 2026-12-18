@@ -43,10 +43,13 @@
       });
     }
     for (const type of ['mousedown', 'mousemove', 'mouseup']) {
-      document.getElementById('drag-source').addEventListener(type, event => {
-        window.observed.mouse.push({ type, ctrl: event.ctrlKey, shift: event.shiftKey });
+      document.addEventListener(type, event => {
+        window.observed.mouse.push({
+          type, ctrl: event.ctrlKey, shift: event.shiftKey,
+          target: event.target?.id ?? null, trusted: event.isTrusted
+        });
         emit();
-      });
+      }, true);
     }
     document.addEventListener('copy', () => { window.observed.copies++; emit(); });
     document.addEventListener('paste', () => { window.observed.pastes++; emit(); });
