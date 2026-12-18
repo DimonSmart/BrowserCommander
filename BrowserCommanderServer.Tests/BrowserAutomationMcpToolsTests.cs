@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using ModelContextProtocol;
 using BrowserCommander.Contracts;
 using BrowserCommanderServer;
 using ModelContextProtocol.Protocol;
@@ -188,27 +190,58 @@ public sealed class BrowserAutomationMcpToolsTests
         Assert.Contains("Unknown viewport preset", result.Error);
     }
 
-    [Fact]
-    public async Task PageScreenshot_ReturnsImageContentBlock_WhenDataIsValid()
+    [Theory]
+    [InlineData("png", "image/png")]
+    [InlineData("jpeg", "image/jpeg")]
+    [InlineData("webp", "image/webp")]
+    public async Task PageScreenshot_SerializesOriginalBytesAsBase64WithoutDoubleEncoding(
+        string format,
+        string expectedMimeType)
     {
+        // Include non-UTF8 bytes, zero bytes and values that would be corrupted
+        // if ImageContentBlock.Data were populated with raw screenshot bytes.
+        byte[] screenshotBytes =
+        [
+            0x00, 0x01, 0x7f, 0x80, 0xff, 0xfe, 0x89, 0x50,
+            0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xf0, 0x9f
+        ];
         var service = new CapturingAutomationService
         {
             NextResult = new BrowserAutomationResult
             {
                 Success = true,
-                ScreenshotBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("fake-image-bytes"))
+                ScreenshotBase64 = Convert.ToBase64String(screenshotBytes)
             }
         };
 
         var result = await BrowserAutomationMcpTools.PageScreenshot(
             pageId: "page:agent-1:7",
-            format: "png",
+            format: format,
             services: new TestServiceProvider(service));
 
         Assert.False(result.IsError);
         var image = Assert.IsType<ImageContentBlock>(Assert.Single(result.Content!));
-        Assert.Equal("image/png", image.MimeType);
-        Assert.True(image.Data.Length > 0);
+        Assert.Equal(expectedMimeType, image.MimeType);
+        Assert.Equal(screenshotBytes, image.DecodedData.ToArray());
+
+        // Test the full polymorphic MCP wire representation, not the concrete
+        // ImageContentBlock serialization (which uses different JSON converters).
+        var json = JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
+        using var document = JsonDocument.Parse(json);
+        var wireImage = Assert.Single(document.RootElement.GetProperty("content").EnumerateArray());
+        Assert.Equal("image", wireImage.GetProperty("type").GetString());
+        Assert.Equal(expectedMimeType, wireImage.GetProperty("mimeType").GetString());
+        var base64 = wireImage.GetProperty("data").GetString();
+        Assert.NotNull(base64);
+        Assert.Equal(Convert.ToBase64String(screenshotBytes), base64);
+        Assert.Equal(screenshotBytes, Convert.FromBase64String(base64));
+
+        var roundTrip = JsonSerializer.Deserialize<CallToolResult>(
+            json, McpJsonUtilities.DefaultOptions);
+        Assert.NotNull(roundTrip);
+        var decodedImage = Assert.IsType<ImageContentBlock>(Assert.Single(roundTrip.Content));
+        Assert.Equal(expectedMimeType, decodedImage.MimeType);
+        Assert.Equal(screenshotBytes, decodedImage.DecodedData.ToArray());
     }
 
     [Fact]
