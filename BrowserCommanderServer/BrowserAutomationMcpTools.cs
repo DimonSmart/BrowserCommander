@@ -653,30 +653,30 @@ public static class BrowserAutomationMcpTools
 
     [McpServerTool(
         Name = "clipboard_read_text",
-        Title = "Read Page Clipboard Text",
+        Title = "Read System Clipboard Text",
         ReadOnly = true,
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads real clipboard text through the authorized page's Clipboard API. Requires secure context and browser clipboard-read permission; never grants permission automatically.")]
+    [Description("Reads text from the server system clipboard when enabled and the page is authorized.")]
     public static Task<BrowserAutomationResult> ClipboardReadText(
         [Description("Authorized page identifier.")] string pageId,
         [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
         IServiceProvider services = null!,
         CancellationToken cancellationToken = default)
     {
-        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.ClipboardReadText(), timeoutMs, cancellationToken);
+        return ExecuteClipboardAsync(services, pageId, null, false, timeoutMs, cancellationToken);
     }
 
     [McpServerTool(
         Name = "clipboard_write_text",
-        Title = "Write Page Clipboard Text",
+        Title = "Write System Clipboard Text",
         ReadOnly = false,
         Destructive = false,
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Writes real clipboard text through the authorized page's Clipboard API. Requires secure context and browser clipboard-write permission; never grants permission automatically.")]
+    [Description("Writes text to the server system clipboard when enabled and the page is authorized.")]
     public static Task<BrowserAutomationResult> ClipboardWriteText(
         [Description("Authorized page identifier.")] string pageId,
         [Description("Text to write to the real clipboard.")] string text,
@@ -684,7 +684,7 @@ public static class BrowserAutomationMcpTools
         IServiceProvider services = null!,
         CancellationToken cancellationToken = default)
     {
-        return ExecutePlanAsync(services, pageId, BrowserCommandPlanBuilder.ClipboardWriteText(text), timeoutMs, cancellationToken);
+        return ExecuteClipboardAsync(services, pageId, text, true, timeoutMs, cancellationToken);
     }
 
     [McpServerTool(
@@ -956,6 +956,64 @@ public static class BrowserAutomationMcpTools
         }
 
         return ExecuteAsync(services, command, cancellationToken);
+    }
+
+    private static async Task<BrowserAutomationResult> ExecuteClipboardAsync(
+        IServiceProvider services, string pageId, string? text, bool write,
+        int timeoutMs, CancellationToken cancellationToken)
+    {
+        const string action = BrowserCommandActions.ExecutePlan;
+        if (!TryResolvePageId(services, pageId, action, out var resolved, out var failure))
+            return failure;
+        if (!BrowserPageRef.TryParse(resolved, out var page))
+            return CreateValidationFailureResult(pageId, action, CreateInvalidPageIdMessage(pageId));
+        var result = new BrowserAutomationResult
+        {
+            CommandId = Guid.NewGuid().ToString("N"), AgentId = page.AgentId,
+            TabId = page.TabId, Action = action
+        };
+        BrowserAutomationResult Fail(string code, string message)
+        {
+            result.ErrorCode = code;
+            result.Error = message;
+            return result;
+        }
+        var agent = GetAutomationService(services).GetAgents().FirstOrDefault(a => a.AgentId == page.AgentId);
+        if (agent is null)
+            return Fail(BrowserCommandErrorCodes.AgentNotFound, "Browser agent is not connected.");
+        if (!agent.Tabs.Any(t => t.TabId == page.TabId))
+            return Fail(BrowserCommandErrorCodes.TabNotAuthorized, "Tab is not authorized.");
+        if (!services.GetRequiredService<IConfiguration>().GetValue<bool>("Clipboard:Enabled"))
+            return Fail("clipboard_access_denied", "Server clipboard access is disabled.");
+        if (write && text is null)
+            return Fail(BrowserCommandErrorCodes.ValidationFailed, "Text is required.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ResolveTimeout(services, page.AgentId, timeoutMs));
+        try
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            var clipboard = services.GetRequiredService<IClipboardService>();
+            if (write)
+                await clipboard.WriteTextAsync(text!, timeout.Token);
+            else
+                result.Text = await clipboard.ReadTextAsync(timeout.Token);
+            result.Success = true;
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            return cancellationToken.IsCancellationRequested
+                ? Fail(BrowserCommandErrorCodes.RequestAborted, "Clipboard request aborted.")
+                : Fail(BrowserCommandErrorCodes.Timeout, "Clipboard operation timed out.");
+        }
+        catch (ClipboardException ex)
+        {
+            return Fail(ex.Code, "System clipboard operation failed.");
+        }
+        catch (Exception)
+        {
+            return Fail("clipboard_operation_failed", "System clipboard operation failed.");
+        }
     }
 
     private static bool TryResolvePageId(

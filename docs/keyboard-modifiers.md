@@ -63,25 +63,9 @@ For the supported selection and drag scenarios, separate
 
 ## Clipboard permission and security
 
-`clipboard_read_text` and `clipboard_write_text` use the authorized
-page's real `navigator.clipboard.readText()` and `writeText()` via CDP
-`Runtime.evaluate`. They neither read application DOM to fake a clipboard
-result nor grant clipboard permissions. As with other browser automation
-tools, the browser user must first authorize the target tab.
+Clipboard tools operate on the .NET server machine's system clipboard, not the page Clipboard API. Set `Clipboard:Enabled` to true (environment variable `Clipboard__Enabled=true`) to opt in. An authorized page is still required, including over a tunnel. Only enable for trusted MCP clients: they can read or replace clipboard text from other applications. No browser permission, secure origin or tab focus is required.
 
-Clipboard API availability depends on a **secure context** (HTTPS or
-trustworthy localhost origins), the browser's page permissions, and Chromium's
-user-activation policy. The CDP evaluation requests `userGesture`; access
-may still be denied by browser policy or origin permission. Denial yields a
-`clipboard_access_denied` diagnostic with the browser's reported error.
-Permissions may be granted by the browser user for that site; E2E tests
-grant `clipboard-read` and `clipboard-write` to an isolated test browser
-context. The extension does **not** request global clipboard permissions.
-
-Clipboard access is to the browser's **real system clipboard**, not an
-isolated sandbox clipboard. A text read can therefore expose material copied
-from other applications if the page's browser permissions allow it; use
-the tools only when explicitly testing clipboard operations.
+The server must run in a desktop session with clipboard access. macOS uses pbcopy/pbpaste, Windows uses the native Unicode clipboard, Linux uses wl-copy/wl-paste or xclip. Missing desktop utilities or sessions return errors rather than falling back to the browser.
 
 ## Browser and platform limitations
 

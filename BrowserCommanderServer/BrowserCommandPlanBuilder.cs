@@ -181,12 +181,6 @@ public static class BrowserCommandPlanBuilder
     public static BrowserExecutionPlan PagePress(string key) =>
         DebuggerPlan(BrowserExecutionOperations.PressKey, step => step.Key = key);
 
-    public static BrowserExecutionPlan ClipboardReadText() =>
-        DebuggerPlan(BrowserExecutionOperations.ReadClipboardText);
-
-    public static BrowserExecutionPlan ClipboardWriteText(string text) =>
-        DebuggerPlan(BrowserExecutionOperations.WriteClipboardText, step => step.Text = text);
-
     public static BrowserExecutionPlan LocatorInnerText(string selector) =>
         ContentPlan(
             BrowserExecutionOperations.ReadInnerText,

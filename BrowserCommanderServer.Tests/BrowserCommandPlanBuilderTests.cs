@@ -68,17 +68,6 @@ public sealed class BrowserCommandPlanBuilderTests
     }
 
     [Fact]
-    public void ClipboardPlans_UsePageDebuggerAndExplicitText()
-    {
-        var read = Assert.Single(BrowserCommandPlanBuilder.ClipboardReadText().Steps);
-        Assert.Equal(BrowserExecutionOperations.ReadClipboardText, read.Operation);
-        Assert.Equal(BrowserExecutionStepKinds.Debugger, read.Kind);
-        var write = Assert.Single(BrowserCommandPlanBuilder.ClipboardWriteText("sample").Steps);
-        Assert.Equal(BrowserExecutionOperations.WriteClipboardText, write.Operation);
-        Assert.Equal("sample", write.Text);
-    }
-
-    [Fact]
     public void DialogPlans_UseDebuggerAndRequireExplicitDecision()
     {
         var read = Assert.Single(BrowserCommandPlanBuilder.PageGetDialog().Steps);

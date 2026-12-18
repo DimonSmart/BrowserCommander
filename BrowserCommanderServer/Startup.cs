@@ -51,6 +51,7 @@ namespace BrowserCommanderServer
                 .WithTools(toolCatalog.Tools);
 
             services.AddSingleton<IBrowserAutomationService, BrowserAutomationService>();
+            services.AddSingleton<IClipboardService, SystemClipboardService>();
             services.AddHostedService<TimeBroadcastService>();
             services.AddHostedService<TunnelKeepaliveService>();
             services.AddControllers();

@@ -116,9 +116,9 @@ The server currently exposes these 36 MCP tools:
 - `page_press`
   Sends a key or keyboard shortcut to the currently focused target without changing focus.
 - `clipboard_read_text`
-  Reads text from the system clipboard through the page Clipboard API.
+  Reads text from the system clipboard on the machine running the .NET server.
 - `clipboard_write_text`
-  Writes text to the system clipboard through the page Clipboard API.
+  Writes text to the system clipboard on the machine running the .NET server.
 - `locator_inner_text`
   Reads `innerText`.
 - `locator_text_content`
@@ -161,7 +161,7 @@ This means most future behavior changes should happen in the server-side plan bu
 - Locators currently use CSS selectors only.
 - `page_find_locators` helps discover selectors, but the returned selectors are still CSS selectors.
 - `locator_drag_to` and modifier-assisted `locator_click` currently support only the top-level document.
-- Keyboard shortcuts and clipboard operations have browser-specific constraints. Clipboard access requires a secure context and may be denied by browser permissions. See the [MCP input automation guide](docs/keyboard-modifiers.md) for supported key syntax and limitations.
+- Keyboard shortcuts and clipboard operations have browser-specific constraints. Clipboard access is disabled by default; enable Clipboard:Enabled only for trusted clients. It uses the server desktop session. See the [MCP input automation guide](docs/keyboard-modifiers.md) for supported key syntax and limitations.
 - Debugger-backed tools depend on the browser extension having the `debugger` permission.
 - Viewport presets currently override viewport size only. They do not emulate touch, mobile UA, DPR, or device frames.
 - `page_console_messages` and `page_network_requests` are in-memory buffers owned by the extension background worker.

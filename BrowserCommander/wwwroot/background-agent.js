@@ -1074,16 +1074,6 @@ async function executeDebuggerStep(command, operation, baseResult) {
       await clickLocatorWithModifiers(command.tabId, command.frameId, command.selector, command.modifiers);
       return { ...baseResult, success: true, exists: true, visible: true };
     }
-    case 'readClipboardText': {
-      const value = await evaluateClipboardCommand(command.tabId, 'read');
-      return { ...baseResult, success: true, text: value };
-    }
-    case 'writeClipboardText': {
-      if (typeof command.text !== 'string')
-        throw createCommandError('validation_failed', 'text must be a string.');
-      await evaluateClipboardCommand(command.tabId, 'write', command.text);
-      return { ...baseResult, success: true };
-    }
     case 'dragLocatorTo': {
       await dragLocatorTo(
         command.tabId,
@@ -1714,20 +1704,6 @@ async function clickLocatorWithModifiers(tabId, frameId, selector, modifiers) {
   }
 }
 
-// Clipboard access is limited to the authorized page's origin and its existing
-// Clipboard API permissions. BrowserCommander never grants permissions implicitly.
-async function evaluateClipboardCommand(tabId, action, text) {
-  const expression = action === 'read'
-    ? '(async () => { if (!navigator.clipboard?.readText) throw new Error("Clipboard API unavailable; use a secure origin."); return await navigator.clipboard.readText(); })()'
-    : `(async () => { if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable; use a secure origin."); await navigator.clipboard.writeText(${JSON.stringify(text)}); return true; })()`;
-  try {
-    const value = await evaluateOnPage(tabId, expression);
-    return action === 'read' ? String(value ?? '') : null;
-  } catch (error) {
-    throw createCommandError('clipboard_access_denied',
-      'Clipboard access failed. Authorize the page and grant clipboard permission in the browser. ' + getErrorMessage(error));
-  }
-}
 
 async function dragLocatorTo(tabId, frameId, sourceSelector, targetSelector, button, moveSteps, timeoutMs, modifiers = null) {
   if (frameId != null) {

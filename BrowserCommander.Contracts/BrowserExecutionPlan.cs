@@ -29,8 +29,6 @@ public static class BrowserExecutionOperations
     public const string GetDialog = "getDialog";
     public const string HandleDialog = "handleDialog";
     public const string PressKey = "pressKey";
-    public const string ReadClipboardText = "readClipboardText";
-    public const string WriteClipboardText = "writeClipboardText";
     public const string CaptureScreenshot = "captureScreenshot";
     public const string ReadConsoleMessages = "readConsoleMessages";
     public const string ReadNetworkRequests = "readNetworkRequests";
