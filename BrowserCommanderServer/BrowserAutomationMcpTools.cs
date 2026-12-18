@@ -658,7 +658,7 @@ public static class BrowserAutomationMcpTools
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads text from the server system clipboard when enabled and the page is authorized.")]
+    [Description("Reads text from the server system clipboard when the page is authorized.")]
     public static Task<BrowserAutomationResult> ClipboardReadText(
         [Description("Authorized page identifier.")] string pageId,
         [Description("Optional timeout in milliseconds.")] int timeoutMs = 0,
@@ -676,7 +676,7 @@ public static class BrowserAutomationMcpTools
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Writes text to the server system clipboard when enabled and the page is authorized.")]
+    [Description("Writes text to the server system clipboard when the page is authorized.")]
     public static Task<BrowserAutomationResult> ClipboardWriteText(
         [Description("Authorized page identifier.")] string pageId,
         [Description("Text to write to the real clipboard.")] string text,
@@ -983,8 +983,6 @@ public static class BrowserAutomationMcpTools
             return Fail(BrowserCommandErrorCodes.AgentNotFound, "Browser agent is not connected.");
         if (!agent.Tabs.Any(t => t.TabId == page.TabId))
             return Fail(BrowserCommandErrorCodes.TabNotAuthorized, "Tab is not authorized.");
-        if (!services.GetRequiredService<IConfiguration>().GetValue<bool>("Clipboard:Enabled"))
-            return Fail("clipboard_access_denied", "Server clipboard access is disabled.");
         if (write && text is null)
             return Fail(BrowserCommandErrorCodes.ValidationFailed, "Text is required.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
