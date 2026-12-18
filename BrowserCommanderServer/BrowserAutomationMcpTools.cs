@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using BrowserCommander.Contracts;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -235,8 +236,8 @@ public static class BrowserAutomationMcpTools
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = false)]
-    [Description("Captures a screenshot of the authorized page using the browser debugger protocol.")]
-    public static async Task<CallToolResult> PageScreenshot(
+    [Description("Captures and returns a page screenshot as an image.")]
+    public static async Task<ImageContentBlock> PageScreenshot(
         [Description("Page identifier returned by browser_list_pages.")] string pageId,
         [Description("Screenshot format. Supported values: png, jpeg, webp.")] string format = "png",
         [Description("Optional timeout in milliseconds. When omitted, uses the extension-configured default timeout.")] int timeoutMs = 0,
@@ -1306,48 +1307,17 @@ public static class BrowserAutomationMcpTools
         };
     }
 
-    private static CallToolResult CreateScreenshotToolResult(
+    private static ImageContentBlock CreateScreenshotToolResult(
         BrowserAutomationResult result,
         string? format)
     {
         if (!result.Success)
-        {
-            return new CallToolResult
-            {
-                IsError = true,
-                Content =
-                [
-                    new TextContentBlock
-                    {
-                        Text = FormatScreenshotError(result)
-                    }
-                ]
-            };
-        }
+            throw new McpException(FormatScreenshotError(result));
 
         if (!TryDecodeScreenshotBytes(result.ScreenshotBase64, out var screenshotBytes))
-        {
-            return new CallToolResult
-            {
-                IsError = true,
-                Content =
-                [
-                    new TextContentBlock
-                    {
-                        Text = "Screenshot capture returned invalid image data."
-                    }
-                ]
-            };
-        }
+            throw new McpException("Screenshot capture returned invalid image data.");
 
-        return new CallToolResult
-        {
-            IsError = false,
-            Content =
-            [
-                ImageContentBlock.FromBytes(screenshotBytes, GetScreenshotMimeType(format))
-            ]
-        };
+        return ImageContentBlock.FromBytes(screenshotBytes, GetScreenshotMimeType(format));
     }
 
     private static string FormatScreenshotError(BrowserAutomationResult result)

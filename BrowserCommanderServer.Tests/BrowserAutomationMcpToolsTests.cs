@@ -214,19 +214,16 @@ public sealed class BrowserAutomationMcpToolsTests
             }
         };
 
-        var result = await BrowserAutomationMcpTools.PageScreenshot(
+        var image = await BrowserAutomationMcpTools.PageScreenshot(
             pageId: "page:agent-1:7",
             format: format,
             services: new TestServiceProvider(service));
-
-        Assert.False(result.IsError);
-        var image = Assert.IsType<ImageContentBlock>(Assert.Single(result.Content!));
         Assert.Equal(expectedMimeType, image.MimeType);
         Assert.Equal(screenshotBytes, image.DecodedData.ToArray());
 
         // Test the full polymorphic MCP wire representation, not the concrete
         // ImageContentBlock serialization (which uses different JSON converters).
-        var json = JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
+        var json = JsonSerializer.Serialize(new CallToolResult { Content = [image] }, McpJsonUtilities.DefaultOptions);
         using var document = JsonDocument.Parse(json);
         var wireImage = Assert.Single(document.RootElement.GetProperty("content").EnumerateArray());
         Assert.Equal("image", wireImage.GetProperty("type").GetString());
@@ -256,14 +253,12 @@ public sealed class BrowserAutomationMcpToolsTests
             }
         };
 
-        var result = await BrowserAutomationMcpTools.PageScreenshot(
+        var exception = await Assert.ThrowsAsync<McpException>(() => BrowserAutomationMcpTools.PageScreenshot(
             pageId: "page:agent-1:7",
             format: "png",
-            services: new TestServiceProvider(service));
+            services: new TestServiceProvider(service)));
 
-        Assert.True(result.IsError);
-        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content!));
-        Assert.Contains("invalid image data", text.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("invalid image data", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class TestServiceProvider : IServiceProvider
