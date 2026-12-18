@@ -33,7 +33,7 @@ try {
         Remove-Item Env:BROWSER_COMMANDER_E2E_HEADLESS -ErrorAction SilentlyContinue
     }
 
-    dotnet test "BrowserCommander.E2E.Tests\BrowserCommander.E2E.Tests.csproj" --no-build
+    dotnet test --project "BrowserCommander.E2E.Tests\BrowserCommander.E2E.Tests.csproj" --no-build
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet test failed."
     }

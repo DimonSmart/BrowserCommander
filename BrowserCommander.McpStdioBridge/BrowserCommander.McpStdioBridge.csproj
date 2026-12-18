@@ -9,8 +9,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BrowserCommanderServer\BrowserCommanderServer.csproj" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.3" />
-    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="ModelContextProtocol" />
   </ItemGroup>
 
 </Project>

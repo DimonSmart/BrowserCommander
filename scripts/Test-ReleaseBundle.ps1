@@ -180,10 +180,11 @@ $env:BROWSER_COMMANDER_EXTENSION_PATH = $extensionRoot
 $env:BROWSER_COMMANDER_RUN_E2E = '1'
 $env:BROWSER_COMMANDER_E2E_HEADLESS = '1'
 try {
-    & dotnet test $testProject -c Release --no-build --filter 'FullyQualifiedName~BlazorExtensionUiE2ETests' --logger 'trx;LogFileName=release-ui.trx'
+    $testResultsDir = Join-Path $repoRoot 'BrowserCommander.E2E.Tests/TestResults'
+    New-Item -ItemType Directory -Force -Path $testResultsDir | Out-Null
+    & dotnet test --project $testProject -c Release --no-build -- --filter-class 'BrowserCommander.E2E.Tests.BlazorExtensionUiE2ETests' --results-directory $testResultsDir --report-xunit-trx --report-xunit-trx-filename release-ui.trx
     if ($LASTEXITCODE -ne 0) { throw 'Release Blazor UI E2E smoke tests failed.' }
 
-    $testResultsDir = Join-Path $repoRoot 'BrowserCommander.E2E.Tests/TestResults'
     $trxPaths = @(Get-ChildItem -Path $testResultsDir -Recurse -File -Filter 'release-ui.trx')
     if ($trxPaths.Count -ne 1) { throw "Expected one release-ui.trx, got $($trxPaths.Count)." }
     [xml]$trx = Get-Content -LiteralPath $trxPaths[0].FullName -Raw

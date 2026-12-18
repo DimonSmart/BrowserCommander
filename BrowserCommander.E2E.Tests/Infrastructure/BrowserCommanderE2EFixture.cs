@@ -11,7 +11,7 @@ public sealed class BrowserCommanderE2EFixture : IAsyncLifetime
 
     public IPlaywright Playwright { get; private set; } = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         BrowserCommanderE2EEnvironment.EnsureExtensionIsBuilt();
 
@@ -22,7 +22,7 @@ public sealed class BrowserCommanderE2EFixture : IAsyncLifetime
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         Playwright?.Dispose();
         await TestSite.DisposeAsync();

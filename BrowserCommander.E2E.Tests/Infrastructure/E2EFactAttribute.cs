@@ -1,10 +1,14 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace BrowserCommander.E2E.Tests.Infrastructure;
 
 internal class E2EFactAttribute : FactAttribute
 {
-    public E2EFactAttribute()
+    public E2EFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (!BrowserCommanderE2EEnvironment.IsEnabled)
         {
