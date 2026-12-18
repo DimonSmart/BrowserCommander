@@ -53,13 +53,16 @@ public sealed class StdioMcpWireTests
                 ? """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
                 : NewRequest(2, "tools/list"), timeout.Token);
             var tools = listing.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-            Assert.Equal(33, tools.Length);
+            Assert.Equal(36, tools.Length);
             var names = tools.Select(tool => tool.GetProperty("name").GetString()).ToArray();
             Assert.Equal(names.OrderBy(n => n, StringComparer.Ordinal), names);
             Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count());
             Assert.Equal("browser_connection_status", names[0]);
             Assert.Contains("browser_list_pages", names);
             Assert.Contains("page_screenshot", names);
+            Assert.Contains("page_press", names);
+            Assert.Contains("clipboard_read_text", names);
+            Assert.Contains("clipboard_write_text", names);
 
             var connectionStatus = Assert.Single(tools,
                 tool => tool.GetProperty("name").GetString() == "browser_connection_status");
