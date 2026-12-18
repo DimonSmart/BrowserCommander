@@ -61,8 +61,10 @@ Release process documentation for maintainers lives in `docs/release-plan.md`.
 
 ## Current MCP surface
 
-The server currently exposes these MCP tools:
+The server currently exposes these 36 MCP tools:
 
+- `browser_connection_status`
+  Returns server identity, connected browser sessions, synchronization revisions and authorized tab counts.
 - `browser_list_pages`
   Lists explicitly authorized pages, including the browser name, and returns `pageId` values used by the other tools.
 - `browser_list_viewport_presets`
@@ -104,11 +106,19 @@ The server currently exposes these MCP tools:
 - `page_wait_for_load_state`
   Waits for `load` or `domcontentloaded`.
 - `locator_click`
-  Clicks the first matching element.
+  Clicks the first matching element. Supports optional `Control`, `Shift`, `Alt`, and `Meta` modifiers; modified clicks use CDP mouse events.
 - `locator_drag_to`
-  Drags from the center of one element to the center of another element using real mouse events. Supports `left`, `middle`, and `right`.
+  Drags from the center of one element to the center of another element using real mouse events. Supports `left`, `middle`, and `right` mouse buttons and optional keyboard modifiers.
 - `locator_fill`
-  Fills a text-entry element.
+  Sets the value of an input, textarea, select, or contenteditable element.
+- `locator_press`
+  Focuses the matching element and sends a key or keyboard shortcut through CDP.
+- `page_press`
+  Sends a key or keyboard shortcut to the currently focused target without changing focus.
+- `clipboard_read_text`
+  Reads text from the system clipboard through the page Clipboard API.
+- `clipboard_write_text`
+  Writes text to the system clipboard through the page Clipboard API.
 - `locator_inner_text`
   Reads `innerText`.
 - `locator_text_content`
@@ -150,7 +160,8 @@ This means most future behavior changes should happen in the server-side plan bu
 - MCP tool calls use `pageId`, and the server now compiles them into structured execution plans before sending them to the browser agent.
 - Locators currently use CSS selectors only.
 - `page_find_locators` helps discover selectors, but the returned selectors are still CSS selectors.
-- `locator_drag_to` currently supports only the top-level document, not frame-relative dragging.
+- `locator_drag_to` and modifier-assisted `locator_click` currently support only the top-level document.
+- Keyboard shortcuts and clipboard operations have browser-specific constraints. Clipboard access requires a secure context and may be denied by browser permissions. See the [MCP input automation guide](docs/keyboard-modifiers.md) for supported key syntax and limitations.
 - Debugger-backed tools depend on the browser extension having the `debugger` permission.
 - Viewport presets currently override viewport size only. They do not emulate touch, mobile UA, DPR, or device frames.
 - `page_console_messages` and `page_network_requests` are in-memory buffers owned by the extension background worker.
@@ -452,10 +463,9 @@ Recommended LLM flow:
 The current API now has a page/locator shape, but it is still far from the full Playwright model. The most important next steps are:
 
 1. Add frame-aware primitives and frame discovery so the MCP model matches `page` / `frame` / `locator` more closely.
-2. Add richer locator operations such as `press`, `hover`, `check`, `uncheck`, `select_option`, `nth`, and role/text locators instead of CSS-only selectors.
+2. Add richer locator operations such as `hover`, `check`, `uncheck`, `select_option`, `nth`, and role/text locators instead of CSS-only selectors.
 3. Add page metadata helpers such as `page_info`, plus richer screenshot options.
 4. Extend the new debugger-backed observability tools with failed requests, response bodies, and optionally tracing.
 5. Add explicit handling for file upload, downloads, popups, and workers.
-6. Consider a `chrome.debugger`-backed path for the observability-heavy features where DOM injection alone is not enough.
 
 That path would move the project from a raw DOM command gateway toward a real "attached browser automation" MCP server.
