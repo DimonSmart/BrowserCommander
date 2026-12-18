@@ -33,7 +33,7 @@ jobs:
       - name: Run Playwright E2E tests
         run: |
           mkdir -p BrowserCommander.E2E.Tests/TestResults
-          dotnet test --project BrowserCommander.E2E.Tests/BrowserCommander.E2E.Tests.csproj -c Debug --no-build -- --report-xunit-trx --report-xunit-trx-filename BrowserCommander.E2E.Tests/TestResults/e2e.trx
+          dotnet test --project BrowserCommander.E2E.Tests/BrowserCommander.E2E.Tests.csproj -c Debug --no-build -- --results-directory BrowserCommander.E2E.Tests/TestResults --report-xunit-trx --report-xunit-trx-filename e2e.trx
         env:
           BROWSER_COMMANDER_RUN_E2E: '1'
           BROWSER_COMMANDER_E2E_HEADLESS: '1'
