@@ -52,14 +52,14 @@ public sealed class BrowserCommandPlanBuilderTests
         Assert.Equal(BrowserExecutionStepKinds.Debugger, modified.Kind);
         Assert.Equal(BrowserExecutionOperations.ClickLocator, modified.Operation);
         Assert.Equal("#button", modified.Selector);
-        Assert.Equal(["Control", "Shift"], modified.Modifiers);
+        Assert.Equal(["Control", "Shift"], Assert.IsType<string[]>(modified.Modifiers));
     }
 
     [Fact]
     public void DragAndKeyboardPlans_TransmitModifiersAndFullCombination()
     {
         var drag = Assert.Single(BrowserCommandPlanBuilder.LocatorDragTo("#source", "#target", "left", 12, ["Alt"]).Steps);
-        Assert.Equal(["Alt"], drag.Modifiers);
+        Assert.Equal(["Alt"], Assert.IsType<string[]>(drag.Modifiers));
         var press = BrowserCommandPlanBuilder.LocatorPress("#input", "Control+Shift+Z");
         Assert.Equal("Control+Shift+Z", press.Steps[1].Key);
         var pagePress = Assert.Single(BrowserCommandPlanBuilder.PagePress("Control+Space").Steps);
