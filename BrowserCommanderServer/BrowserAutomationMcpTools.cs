@@ -1287,11 +1287,7 @@ public static class BrowserAutomationMcpTools
             IsError = false,
             Content =
             [
-                new ImageContentBlock
-                {
-                    MimeType = GetScreenshotMimeType(format),
-                    Data = screenshotBytes
-                }
+                ImageContentBlock.FromBytes(screenshotBytes, GetScreenshotMimeType(format))
             ]
         };
     }
