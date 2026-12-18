@@ -236,7 +236,7 @@ public static class BrowserAutomationMcpTools
         Idempotent = false,
         OpenWorld = false,
         UseStructuredContent = false)]
-    [Description("Captures and returns a page screenshot as an image.")]
+    [Description("Captures a page screenshot as an MCP image block (in content_items for ChatGPT).")]
     public static async Task<ImageContentBlock> PageScreenshot(
         [Description("Page identifier returned by browser_list_pages.")] string pageId,
         [Description("Screenshot format. Supported values: png, jpeg, webp.")] string format = "png",
